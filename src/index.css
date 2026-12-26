@@ -164,6 +164,26 @@ button:focus-visible {
 /* ---------- touch controls ----------
    Lives directly on <body>, outside the rotated stage, so no ancestor
    transform, containment or overflow can clip it away on iOS. */
+/* ---------- Moves / Graphics sheets ----------
+   A real card, not content lying flat on the game screen. */
+.sheet {
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  background: rgb(9 6 8 / 0.72);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: fade 0.18s ease-out;
+}
+.sheet-card {
+  border-radius: 16px;
+  /* fill the safe area on a phone, cap the measure on bigger screens */
+  max-height: 100%;
+}
+@media (min-width: 900px) {
+  .sheet-card {
+    max-height: 86%;
+  }
+}
+
 .ui-layer {
   position: fixed;
   inset: 0;
@@ -186,6 +206,9 @@ button:focus-visible {
   transform: translateZ(0);
   backface-visibility: hidden;
   isolation: isolate;
+}
+.touch-layer[data-hidden="1"] {
+  display: none;
 }
 .touch-layer-debug {
   outline: 2px dashed lime;

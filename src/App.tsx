@@ -243,6 +243,8 @@ export default function App() {
         : "Full screen is blocked in this frame. Open the page directly to use it."
     : "Starts in full screen.";
   const result = game?.result;
+  /** the pads belong to the fight only: never over a menu or a panel */
+  const padsVisible = phase === "fight" && !panel;
 
   return (
     <main className="fixed inset-0 select-none overflow-hidden bg-soot font-sans" onContextMenu={(e) => e.preventDefault()}>
@@ -384,34 +386,46 @@ export default function App() {
         )}
 
         {game && panel && settings && (
-          <div className={`absolute inset-0 flex flex-col ${panel === "settings" ? "bg-[#0d090ccc] min-[768px]:left-auto min-[768px]:w-[min(100%,46rem)]" : "bg-[#0d090ce6]"}`}>
-            <header className="screen-safe flex shrink-0 items-center justify-between !py-3">
-              <h2 className="font-display text-3xl font-black leading-none">{panel === "moves" ? "Moves" : "Graphics and sound"}</h2>
-              <button type="button" className="btn !min-h-10 !py-1" onClick={click(() => setPanel(null))}>
-                Done
-              </button>
-            </header>
-            <div className="screen-safe min-h-0 flex-1 touch-auto overflow-y-auto overscroll-contain !pt-0">
-              {panel === "moves" ? (
-                <MoveList />
-              ) : (
-                <SettingsPanel
-                  settings={settings}
-                  pixels={pixels || game.pixels}
-                  onChange={change}
-                  onResetPerf={() => {
-                    game.resetPerfMemory();
-                    game.foley.ui();
-                  }}
-                />
-              )}
+          <div className="sheet absolute inset-0 flex justify-center" onClick={() => setPanel(null)}>
+            <div
+              className="sheet-card fade-in relative flex min-h-0 w-full flex-col overflow-hidden border border-[#f3ead929] bg-[#15100ff2] shadow-[0_24px_70px_rgba(0,0,0,.65)] min-[900px]:max-w-[52rem]"
+              role="dialog"
+              aria-modal="true"
+              aria-label={panel === "moves" ? "Moves" : "Graphics and sound"}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#f3ead91f] px-4 py-3">
+                <h2 className="font-display text-2xl font-black leading-none">{panel === "moves" ? "Moves" : "Graphics and sound"}</h2>
+                <button type="button" className="btn !min-h-10 !py-1" onClick={click(() => setPanel(null))}>
+                  Done
+                </button>
+              </header>
+              <div className="min-h-0 flex-1 touch-auto overflow-y-auto overscroll-contain px-4 py-3">
+                {panel === "moves" ? (
+                  <MoveList />
+                ) : (
+                  <SettingsPanel
+                    settings={settings}
+                    pixels={pixels || game.pixels}
+                    onChange={change}
+                    onResetPerf={() => {
+                      game.resetPerfMemory();
+                      game.foley.ui();
+                    }}
+                  />
+                )}
+              </div>
             </div>
           </div>
         )}
       </div>
 
       {/* The touch pads sit above the UI layer so they stay tappable. */}
-      <div ref={setPadHost} className={`touch-layer${debug ? " touch-layer-debug" : ""}`} />
+      <div
+        ref={setPadHost}
+        className={`touch-layer${debug ? " touch-layer-debug" : ""}`}
+        data-hidden={padsVisible ? undefined : "1"}
+      />
 
       {debug && game && <DebugBar game={game} touch={touch} view={view} rotated={rotated} />}
     </main>
