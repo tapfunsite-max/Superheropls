@@ -9,7 +9,7 @@ export type ToStage = (x: number, y: number) => [number, number];
 const STICK_R = 54;
 
 /** Left side: floating thumbstick. Right side: drag to look, click to strike. */
-export function Surface({ game, toStage }: { game: Game; toStage: ToStage }) {
+export function Surface({ game, toStage, stageW }: { game: Game; toStage: ToStage; stageW: number }) {
   const base = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
   const stick = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -30,9 +30,8 @@ export function Surface({ game, toStage }: { game: Game; toStage: ToStage }) {
   const down = (e: PE<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const [x, y] = toStage(e.clientX, e.clientY);
-    const width = e.currentTarget.clientWidth;
     const mouse = e.pointerType === "mouse";
-    if (!mouse && x < width * 0.45 && !stick.current) {
+    if (!mouse && x < stageW * 0.45 && !stick.current) {
       stick.current = { id: e.pointerId, x, y };
       if (base.current) {
         base.current.style.left = `${x}px`;

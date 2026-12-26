@@ -101,6 +101,7 @@ export default function App() {
   const sw = rotated ? view.h : view.w;
   const sh = rotated ? view.w : view.h;
   const scale = Math.max(0.78, Math.min(1.25, sh / 400));
+  const stageW = rotated ? view.h : view.w;
   const toStage = useCallback((x: number, y: number): [number, number] => (rotated ? [y, window.innerWidth - x] : [x, y]), [rotated]);
 
   const toggleWheel = useCallback(() => {
@@ -250,7 +251,24 @@ export default function App() {
         style={rotated ? { width: sw, height: sh, transformOrigin: "top left", transform: `translateX(${view.w}px) rotate(90deg)` } : { width: "100%", height: "100%" }}
       >
         <div ref={host} className="absolute inset-0" />
-        <div ref={numbers} className="pointer-events-none absolute inset-0 overflow-hidden" />
+      </div>
+
+      {/*
+        Every visible piece of UI lives in this layer, never inside the stage.
+        The renderer is created with an opaque canvas (alpha defaults to false),
+        and iOS promotes an opaque WebGL canvas above sibling DOM in the same
+        stacking context: anything placed inside the stage paints behind the
+        canvas and never appears. A fixed layer with its own compositor layer
+        and a high z-index does paint, so all of the interface goes here.
+      */}
+      <div className="ui-layer">
+        {/* Damage numbers are positioned in stage space, so this mirrors the
+            stage transform while living in the layer that actually paints. */}
+        <div
+          ref={numbers}
+          className="pointer-events-none absolute left-0 top-0 overflow-hidden"
+          style={rotated ? { width: sw, height: sh, transformOrigin: "top left", transform: `translateX(${view.w}px) rotate(90deg)` } : { width: "100%", height: "100%" }}
+        />
 
         {phase === "loading" && <Loader progress={load.f} stage={load.stage} failed={failed} />}
 
@@ -260,6 +278,7 @@ export default function App() {
             toStage={toStage}
             touch={touch}
             padHost={padHost}
+            stageW={stageW}
             scale={scale}
             wheel={wheel}
             camView={camView}
@@ -276,7 +295,7 @@ export default function App() {
         )}
 
         {game && phase === "title" && !panel && (
-          <div className="screen-safe absolute inset-0 flex flex-col justify-end bg-gradient-to-r from-[#0d090cd9] via-[#0d090c40] to-transparent @xl:justify-center">
+          <div className="screen-safe absolute inset-0 flex flex-col justify-end bg-gradient-to-r from-[#0d090cd9] via-[#0d090c40] to-transparent min-[576px]:justify-center">
             <h1 className="font-display text-[clamp(3.2rem,10.5vh,8rem)] font-black leading-[0.82] tracking-tight">Celadon</h1>
             <p className="mt-2 max-w-sm text-base leading-snug text-[#f3ead9d9]">Shattered once. Mended in gold. Hold the stone circle against the Hollows.</p>
             <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -365,7 +384,7 @@ export default function App() {
         )}
 
         {game && panel && settings && (
-          <div className={`absolute inset-0 flex flex-col ${panel === "settings" ? "bg-[#0d090ccc] @3xl:left-auto @3xl:w-[min(100%,46rem)]" : "bg-[#0d090ce6]"}`}>
+          <div className={`absolute inset-0 flex flex-col ${panel === "settings" ? "bg-[#0d090ccc] min-[768px]:left-auto min-[768px]:w-[min(100%,46rem)]" : "bg-[#0d090ce6]"}`}>
             <header className="screen-safe flex shrink-0 items-center justify-between !py-3">
               <h2 className="font-display text-3xl font-black leading-none">{panel === "moves" ? "Moves" : "Graphics and sound"}</h2>
               <button type="button" className="btn !min-h-10 !py-1" onClick={click(() => setPanel(null))}>
@@ -391,8 +410,7 @@ export default function App() {
         )}
       </div>
 
-      {/* The touch pads live here: inside <main> so they share the canvas's
-          stacking and compositing root, but outside the rotated stage. */}
+      {/* The touch pads sit above the UI layer so they stay tappable. */}
       <div ref={setPadHost} className={`touch-layer${debug ? " touch-layer-debug" : ""}`} />
 
       {debug && game && <DebugBar game={game} touch={touch} view={view} rotated={rotated} />}

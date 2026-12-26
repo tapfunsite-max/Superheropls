@@ -6,7 +6,7 @@ export function MoveList() {
       <p className="mb-3 text-sm text-[#f3ead9b3]">
         L is Strike, H is Heavy. · means pause for a beat before the next press. → push toward the enemy, ← pull away. Finish a named string for a bonus.
       </p>
-      <div className="grid gap-x-10 @2xl:grid-cols-2">
+      <div className="grid gap-x-10 min-[672px]:grid-cols-2">
         {MOVE_LIST.map((g) => (
           <section key={g.group} className="mb-3">
             <h3 className="mb-1 font-display text-xl font-extrabold leading-none text-glaze">{g.group}</h3>
@@ -32,7 +32,7 @@ export function MoveList() {
           Fiery Rage
         </h3>
         <p className="mb-1 text-xs text-[#f3ead999]">Fill the ember bar, open the power wheel, and the whole arsenal changes.</p>
-        <ul className="grid gap-x-10 @2xl:grid-cols-2">
+        <ul className="grid gap-x-10 min-[672px]:grid-cols-2">
           {RAGE_LIST.map((m) => (
             <li key={m.name} className="grid grid-cols-[8.5rem_1fr] gap-3 border-b border-[#ff6a1e33] py-1.5">
               <span className="font-display text-[17px] font-bold leading-tight text-[#ffb06a]">{m.input}</span>
