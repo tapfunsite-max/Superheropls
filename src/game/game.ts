@@ -39,7 +39,7 @@ export interface Hud {
   tier: number;
 }
 export interface Callout {
-  kind: "move" | "wave" | "flash" | "clear";
+  kind: "move" | "wave" | "flash" | "clear" | "tiny";
   text: string;
   sub?: string;
 }
@@ -593,6 +593,14 @@ export class Game {
           this.screenPoint(e.at);
           this.view.kick = Math.min(this.view.kick, -3 * (e.power - 0.9));
         }
+        // Normal punches: the impact lands a realistic ground ripple — grass ring, flat glow ring, dust kick
+        if (!e.heavy && e.power <= 1.05 && this.world.hero.rage <= 0) {
+          const p = e.at;
+          this.shock2.push({ x: p.x, z: p.z, t: this.fxTime, r: 1.05 + e.power * 1.5, s: 0.38 + e.power * 0.28 });
+          fx.ring(this.tmp4.set(p.x, 0, p.z), this.tmp3.set(0, 1, 0), 0.46 + e.power * 0.78, true, 0.34 + e.power * 0.42);
+          fx.dust(p, 3 + Math.round(e.power * 6), 0.65 + e.power * 0.75, 0.11 + e.power * 0.1);
+          this.shock = Math.max(this.shock, e.power * 0.22);
+        }
         this.number(e.at, String(e.dmg), e.heavy ? "heavy" : "");
         this.buzz(e.heavy ? 28 : 9);
         break;
@@ -830,7 +838,7 @@ export class Game {
         this.flash = 0.32;
         this.screenPoint(e.at);
         this.view.cut();
-        this.onCallout({ kind: "flash", text: "INSTANT TRANSMISSION", sub: "Counter their back!" });
+        this.onCallout({ kind: "tiny", text: "INSTANT TRANSMISSION" });
         this.buzz([20, 18, 35]);
         break;
       }

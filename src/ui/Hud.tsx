@@ -53,6 +53,7 @@ export function Hud({ game, toStage, touch, padHost, scale, onPause, wheel, camV
   const banner = useRef<HTMLDivElement>(null);
   const bannerT = useRef<HTMLParagraphElement>(null);
   const bannerS = useRef<HTMLParagraphElement>(null);
+  const tiny = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     let lastCombo = -1;
@@ -118,6 +119,13 @@ export function Hud({ game, toStage, touch, padHost, scale, onPause, wheel, camV
         if (move.current) {
           move.current.textContent = c.text;
           restart(move.current, "move-in");
+        }
+        return;
+      }
+      if (c.kind === "tiny") {
+        if (tiny.current) {
+          tiny.current.textContent = c.text;
+          restart(tiny.current, "tiny-in");
         }
         return;
       }
@@ -224,6 +232,8 @@ export function Hud({ game, toStage, touch, padHost, scale, onPause, wheel, camV
         <p className="font-display text-lg font-bold leading-none text-[#f3ead9cc]">hit combo</p>
         <div ref={comboBar} className="ml-auto mt-1.5 h-[3px] w-24 origin-right bg-leaf" />
       </div>
+
+      <p ref={tiny} aria-hidden className="tiny-callout pointer-events-none absolute bottom-20 left-3 font-display text-[10px] font-extrabold tracking-[0.24em] text-[#7ff2c0] opacity-0 [text-shadow:0_2px_10px_#000]" />
 
       <p ref={move} className="move-label pointer-events-none absolute left-[max(1.2rem,env(safe-area-inset-left))] top-[21%] font-display text-3xl font-black leading-none opacity-0 [text-shadow:0_3px_14px_rgb(0_0_0/.85)]" />
 
