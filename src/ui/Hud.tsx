@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import type { Game } from "../game/game";
 import { Pads, Surface, type ToStage } from "./Touch";
 import { PowerWheel } from "./PowerWheel";
@@ -24,6 +25,7 @@ const restart = (el: HTMLElement, cls: string) => {
 /** Everything on screen during a fight. Values are written straight to the DOM at 30 Hz. */
 export function Hud({ game, toStage, touch, scale, onPause, wheel, camView, onPower, setCam }: Props) {
   const root = useRef<HTMLDivElement>(null);
+  const padLayer = useRef<HTMLDivElement>(null);
   const hp = useRef<HTMLDivElement>(null);
   const hpLag = useRef<HTMLDivElement>(null);
   const meter = useRef<HTMLDivElement>(null);
@@ -80,6 +82,7 @@ export function Hud({ game, toStage, touch, scale, onPause, wheel, camView, onPo
       }
       root.current?.toggleAttribute("data-cine", h.cine);
       root.current?.toggleAttribute("data-rage", h.rage > 0);
+      padLayer.current?.toggleAttribute("data-rage", h.rage > 0);
       set(wave.current, h.wave ? `Wave ${h.wave}` : "");
       set(left.current, h.wave && h.left ? `${h.left} left` : "");
       set(score.current, h.score.toLocaleString());
@@ -239,7 +242,15 @@ export function Hud({ game, toStage, touch, scale, onPause, wheel, camView, onPo
       )}
 
       {touch ? (
-        <Pads game={game} skillRef={skill} superRef={sup} scale={scale} />
+        // Portalled to <body>: the stage this HUD lives in is rotated and uses
+        // container-type: size, and iOS drops the composited subtree (~0.5 s
+        // after load). Outside it the pads are plain viewport-fixed DOM.
+        createPortal(
+          <div ref={padLayer} className="touch-layer" data-hidden={wheel ? "1" : undefined}>
+            <Pads game={game} skillRef={skill} superRef={sup} scale={scale} />
+          </div>,
+          document.body
+        )
       ) : (
         <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-[13px] leading-relaxed text-[#f3ead9bf] [text-shadow:0_1px_5px_#000]">
           WASD move · J or click: strike (hold to charge) · K or right-click: heavy · Space jump · Shift dash · U guard · E <span className="relative inline-block px-1"><span ref={skill} className="pad-fill" />skill</span> · Q <span className="relative inline-block px-1"><span ref={sup} className="pad-fill" />super</span> · Tab powers · C camera · Esc pause

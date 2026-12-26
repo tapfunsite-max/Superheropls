@@ -23,8 +23,10 @@ export const isTouch = () => {
   const mq = (q: string) => window.matchMedia?.(q).matches ?? false;
   if (mq("(pointer: coarse)") || mq("(hover: none)") || mq("(any-pointer: coarse)")) return true;
   if ((navigator.maxTouchPoints ?? 0) > 0) return true;
-  // iPadOS 13+ reports itself as a Mac, so look for the touch points too
-  return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && "ontouchstart" in window;
+  if ("ontouchstart" in window) return true;
+  // last resort: the UA string. iPadOS 13+ claims to be a Mac, but it still
+  // reports touch points above, so this only catches odd embedded webviews.
+  return /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent);
 };
 
 /** Keep the screen from dimming mid-fight (a gamepad does not count as touching it). */
