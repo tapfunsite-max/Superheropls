@@ -165,17 +165,33 @@ button:focus-visible {
 .touch-layer {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* above everything, including the canvas and any HUD readout */
+  z-index: 2147483000;
+  pointer-events: none;
+  /* own compositor layer: an iOS re-composite (the adaptive quality pass
+     resizes the canvas ~0.6 s in) must not drop this out of the tree */
+  will-change: transform;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  isolation: isolate;
+}
+.touch-layer-debug {
+  outline: 2px dashed lime;
+  outline-offset: -3px;
+}
+.pad-mount {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
 }
-.touch-layer[data-hidden="1"] {
+.pad-mount[data-hidden="1"] {
   display: none;
 }
-.touch-layer[data-rage] .pad {
+.pad-mount[data-rage] .pad {
   border-color: #ff8a3c;
   color: #ffe0c2;
 }
-.touch-layer[data-rage] .pad-strike {
+.pad-mount[data-rage] .pad-strike {
   box-shadow: 0 0 26px 2px rgb(255 110 30 / 0.55);
 }
 .bar {

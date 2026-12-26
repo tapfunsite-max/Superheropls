@@ -39,6 +39,39 @@ function useViewport() {
   return v;
 }
 
+/**
+ * On-device readout for the pads. `?debug=1`. Reports the pad's real geometry,
+ * its computed visibility and — crucially — which element actually sits on top
+ * of its centre, which tells us whether it is hidden or merely covered.
+ */
+function DebugBar({ game, touch, view, rotated }: { game: Game; touch: boolean; view: { w: number; h: number }; rotated: boolean }) {
+  const [txt, setTxt] = useState("");
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(".pad-strike");
+      const cs = el ? getComputedStyle(el) : null;
+      const r = el ? el.getBoundingClientRect() : null;
+      const top = r && r.width > 0 ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+      const name = (n: Element | null) => (n ? `${n.tagName.toLowerCase()}${n.className ? "." + String(n.className).split(" ")[0] : ""}` : "none");
+      setTxt(
+        [
+          `touch=${touch} phase=${game.phase} wheel=${game.wheel ? 1 : 0} ${view.w}x${view.h}${rotated ? " rot" : ""}`,
+          el && r && cs
+            ? `pad ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)} op=${cs.opacity} vis=${cs.visibility} z=${cs.zIndex}`
+            : "pad: MISSING from DOM",
+          `onTop=${name(top)} layer=${name(document.querySelector(".touch-layer"))}`,
+        ].join("\n"),
+      );
+    }, 400);
+    return () => window.clearInterval(id);
+  }, [game, touch, view, rotated]);
+  return (
+    <pre className="pointer-events-none fixed bottom-1 left-1 z-[2147483001] m-0 whitespace-pre rounded bg-black/85 px-2 py-1 font-mono text-[10px] leading-tight text-white">
+      {txt}
+    </pre>
+  );
+}
+
 export default function App() {
   const host = useRef<HTMLDivElement>(null);
   const numbers = useRef<HTMLDivElement>(null);
@@ -59,6 +92,7 @@ export default function App() {
   const [gate, setGate] = useState(false);
   const wantsFull = useRef(false);
   const [wheel, setWheel] = useState(false);
+  const [padHost, setPadHost] = useState<HTMLDivElement | null>(null);
   const [camView, setCamView] = useState("Chase");
   const view = useViewport();
 
@@ -216,11 +250,6 @@ export default function App() {
         style={rotated ? { width: sw, height: sh, transformOrigin: "top left", transform: `translateX(${view.w}px) rotate(90deg)` } : { width: "100%", height: "100%" }}
       >
         <div ref={host} className="absolute inset-0" />
-        {debug && (
-          <div className="pointer-events-none fixed bottom-1 left-1 z-[70] whitespace-pre rounded bg-black/75 px-2 py-1 font-mono text-[11px] leading-tight text-white">
-            {`touch=${touch} pads=${touch ? "on" : "off"} ${view.w}x${view.h} dpr=${Math.round(devicePixelRatio * 100) / 100} ${rotated ? "rotated" : "flat"}`}
-          </div>
-        )}
         <div ref={numbers} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
         {phase === "loading" && <Loader progress={load.f} stage={load.stage} failed={failed} />}
@@ -230,6 +259,7 @@ export default function App() {
             game={game}
             toStage={toStage}
             touch={touch}
+            padHost={padHost}
             scale={scale}
             wheel={wheel}
             camView={camView}
@@ -360,6 +390,12 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* The touch pads live here: inside <main> so they share the canvas's
+          stacking and compositing root, but outside the rotated stage. */}
+      <div ref={setPadHost} className={`touch-layer${debug ? " touch-layer-debug" : ""}`} />
+
+      {debug && game && <DebugBar game={game} touch={touch} view={view} rotated={rotated} />}
     </main>
   );
 }
