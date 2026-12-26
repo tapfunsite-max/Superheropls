@@ -12,9 +12,12 @@ const __dirname = path.dirname(__filename);
 // but it makes every visit re-download ~3.4 MB. Deploys (Vercel) get the normal
 // split build so textures, fonts and JS stay independently cacheable.
 const single = process.env.SINGLE_FILE === "1";
+// GitHub project pages are served from /<repo>/, Vercel and local dev from /
+const base = process.env.BASE_PATH || "/";
 
 // https://vite.dev/config/
 export default defineConfig({
+  base,
   plugins: [react(), tailwindcss(), ...(single ? [viteSingleFile()] : [])],
   // bind on every interface and accept proxied preview hosts during development
   server: {
