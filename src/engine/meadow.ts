@@ -108,27 +108,6 @@ float cloudShade(vec2 p){
 vec3 fogIt(vec3 c, vec3 w, vec3 cam, vec3 fc, float fd){ float d = distance(w,cam); return mix(c, fc, 1.-exp(-d*d*fd*fd)); }
 `;
 
-/** Voronoi plate-border distance for the molten crack floor: 0 at a border, ~.5 in a cell core. */
-const VOR_GLSL = /* glsl */ `
-float hash12(vec2 p){
-  vec3 q = fract(vec3(p.xyx) * vec3(.1031,.1030,.0973));
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-float vorEdge(vec2 p){
-  vec2 i = floor(p), f = fract(p);
-  float sd1 = 8.0, sd2 = 8.0;
-  for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++){
-    vec2 g = vec2(float(x), float(y));
-    vec2 o = vec2(hash12(i+g+vec2(11.3, 17.1)), hash12(i+g+vec2(57.7, 61.9))) * 0.74 + 0.13;
-    vec2 rr = g + o - f;
-    float dd = length(rr);
-    if (dd < sd1) { sd2 = sd1; sd1 = dd; } else if (dd < sd2) sd2 = dd;
-  }
-  return sd2 - sd1;
-}
-`;
-
 export function cloudShadeAt(x: number, z: number, t: number) {
   const qx = x * 0.011 + t * 0.0062;
   const qz = z * 0.011 + t * 0.0021;
@@ -592,12 +571,11 @@ varying vec3 vW; uniform vec4 uCracks[${MAX_CRACKS}]; uniform float uCrackR[${MA
 uniform int uCrackCount, uContactCount; uniform float uRage;
 uniform vec4 uContact[${MAX_CONTACT}]; uniform sampler2D tNear, tFar, tTrample, tCanopy, tMd, tMn, tMa, tSd, tSn;
 ${WIND_GLSL}
-${VOR_GLSL}
-float fCrust, fMolten, fDirt, fRough, fAo; vec3 fEmit;`)
+float fGold, fDirt, fRough, fAo; vec3 fEmit;`)
       .replace("#include <map_fragment>", /* glsl */ `#include <map_fragment>
 {
   vec2 p = vW.xz; vec2 uv = vec2(p.x,-p.y);
-  fCrust = 0.; fMolten = 0.; fEmit = vec3(0.);
+  fGold = 0.; fEmit = vec3(0.);
   float r0 = length(p);
   vec3 gA = texture2D(tMd, uv/2.6).rgb;
   vec3 nTex = texture2D(tNoise, p*.014).rgb;
@@ -628,36 +606,23 @@ float fCrust, fMolten, fDirt, fRough, fAo; vec3 fEmit;`)
       vec2 q = p-uCracks[i].xy; float r = length(q)+1e-4, F = uCrackR[i]; if(r>F) continue;
       float full = uCracks[i].z; float ca = cos(uCracks[i].w), sa = sin(uCracks[i].w); vec2 rq = mat2(ca,sa,-sa,ca)*q;
       float d = r<2.9 ? textureLod(tNear, rq/6.+.5, 0.).r : textureLod(tFar, rq/36.+.5, 0.).r;
-      float a = clamp(e, 0., 1.45);
-      float cov = 1. - smoothstep(F*.58, F, r);                     // crust coverage: solid inside, fading at the rim
-      float edge = vorEdge(rq * 0.85);                              // distance to the nearest plate border (~1.2u plates)
-      float seam = 1. - smoothstep(0.035, 0.185, edge);             // molten seams along plate borders
-      float wcw = mix(.095,.048,clamp(r/full,0.,1.));
-      float line = 1. - smoothstep(wcw*.5-aa, wcw*.5+aa, d);        // the hot fissure line
-      seam = max(seam, line*.94);
-      vec3 meltC = mix(vec3(1.,.40,.07), vec3(1.,.67,.22), clamp(nTex.b*.85+.35,0.,1.));
-      meltC = mix(meltC, vec3(1.,.23,.03), uRage*.55);              // rage shifts the melt deeper red
-      float plateJit = hash12(floor(rq*0.85) + vec2(i*17.37, 91.7));
-      vec3 crustCol = vec3(.097,.071,.054) * (.72 + .44*nTex.g + .40*plateJit);
-      crustCol *= 1. - .45*line;                                    // dark sunken groove at the fissure
-      col = mix(col, crustCol, cov*clamp(a*1.5,0.,1.));
-      float apron = 1. - smoothstep(F*.52,F*1.32,r);                  // scorched char apron a little wider than the melt
-      col *= 1. - .32*apron*clamp(a,0.,1.);
-      float glow = exp(-(r/max(F*.72,1e-3))*1.7);                    // breathing lava glow inside the crust
-      fEmit += meltC * (seam*(1.30 + 2.65*glow) + glow*.13) * a;
-      fEmit += mix(meltC, vec3(1.,.93,.58),.5) * line * a * 1.45;    // white-hot fissure core
-      fEmit += meltC * (1.-cov) * (1.-smoothstep(F*.80,F,r)) * a * .12;
-      fCrust = max(fCrust, cov*clamp(a,0.,1.));
-      fMolten = max(fMolten, seam*clamp(a,0.,1.1)*cov);
+      float w = mix(.021,.0065,clamp(r/full,0.,1.))*smoothstep(F,F*.72,r)*(.65+.7*nTex.b);
+      float g = 1.-smoothstep(w-aa,w+aa,d); float front = exp(-(F-r)*2.4);
+      fGold = max(fGold, g);
+      col *= 1.-.5*smoothstep(w*4.,w,d)*(1.-g);
+      // dark scorched char apron around the fissure + a dark crust tint on plate edges
+      float apron = 1.-smoothstep(F*.5,F*1.35,r);
+      col *= 1.-.34*apron;
+      vec3 gc = mix(vec3(1.,.56,.15), vec3(1.,.32,.05), uRage*.65);
+      fEmit += gc*g*e*(.95+2.6*front) + gc*exp(-d*26.)*e*(.045+.35*front)*smoothstep(F,F*.6,r);
     }
   }
   vec3 arm = r0 < 36. ? texture2D(tMa, uv/2.6).rgb : vec3(.88,.92,0.);
-  fAo = mix(arm.r, 1., fDirt*.5);
-  fRough = mix(mix(arm.g, .92, fDirt), .88, fCrust);
-  diffuseColor.rgb = col*fAo;
+  fAo = mix(arm.r, 1., fDirt*.5); fRough = mix(arm.g, .92, fDirt);
+  diffuseColor.rgb = mix(col*fAo, vec3(1.,.70,.30), fGold);
 }`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(fRough, .34, clamp(fMolten,0.,1.));")
-      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = clamp(fMolten*.17, 0., .24);")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(fRough, .3, fGold);")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = fGold;")
       .replace("#include <normal_fragment_maps>", /* glsl */ `{
   vec2 uv = vec2(vW.x,-vW.z);
   vec3 m = texture2D(tMn, uv/2.6).xyz*2.-1.;
