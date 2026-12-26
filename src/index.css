@@ -479,6 +479,25 @@ button:focus-visible {
     transform: translateY(-12px);
   }
 }
+.tiny-in {
+  animation: tiny-in 1.5s cubic-bezier(0.2, 0.8, 0.25, 1) forwards;
+}
+@keyframes tiny-in {
+  0% {
+    opacity: 0;
+    transform: translate(-14px, 8px) rotate(-10deg) scale(0.75);
+  }
+  14%,
+  74% {
+    opacity: 0.92;
+    transform: rotate(-4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-2px, 0) rotate(-4deg);
+  }
+}
+
 .fade-in {
   animation: fade 0.8s ease-out;
 }
