@@ -1,8 +1,10 @@
 name: Deploy to GitHub Pages
 
+# The github-pages environment only accepts deployments from the default
+# branch, so this runs on main after a merge (or on demand).
 on:
   push:
-    branches: [arena/81feb8e7-superheropls]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
