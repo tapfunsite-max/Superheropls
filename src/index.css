@@ -147,21 +147,36 @@ button:focus-visible {
 }
 
 /* ---------- hud ---------- */
-.hud .pads,
 .hud .hud-safe {
   transition: opacity 0.3s;
 }
+/* Cinematic frames dim the readouts, never the controls. */
 .hud[data-cine] .hud-safe {
-  opacity: 0.2;
+  opacity: 0.45;
 }
-/* impact frames dim the chrome, never the controls the player needs */
-.hud[data-cine] .pads {
-  opacity: 0.6;
-}
-.hud[data-wheel] .hud-safe,
-.hud[data-wheel] .pads {
+.hud[data-wheel] .hud-safe {
   opacity: 0.15;
   pointer-events: none;
+}
+
+/* ---------- touch controls ----------
+   Lives directly on <body>, outside the rotated stage, so no ancestor
+   transform, containment or overflow can clip it away on iOS. */
+.touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+.touch-layer[data-hidden="1"] {
+  display: none;
+}
+.touch-layer[data-rage] .pad {
+  border-color: #ff8a3c;
+  color: #ffe0c2;
+}
+.touch-layer[data-rage] .pad-strike {
+  box-shadow: 0 0 26px 2px rgb(255 110 30 / 0.55);
 }
 .bar {
   position: relative;
@@ -213,8 +228,8 @@ button:focus-visible {
 
 .pads {
   position: absolute;
-  right: max(10px, env(safe-area-inset-right));
-  bottom: max(8px, env(safe-area-inset-bottom));
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
   width: 260px;
   height: 236px;
   transform-origin: bottom right;
@@ -227,14 +242,14 @@ button:focus-visible {
   justify-content: center;
   overflow: hidden;
   border-radius: 50%;
-  border: 2px solid rgb(243 234 217 / 0.68);
-  background: rgb(13 9 12 / 0.6);
-  color: var(--color-slip, #f3ead9);
+  border: 2px solid rgb(243 234 217 / 0.85);
+  background: rgb(13 9 12 / 0.78);
+  color: #fdf6ea;
   font-family: var(--font-display);
   font-size: 1.05rem;
   font-weight: 800;
   text-shadow: 0 1px 4px rgb(0 0 0 / 0.9);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.22);
   pointer-events: auto;
   touch-action: none;
 }
@@ -508,11 +523,6 @@ button:focus-visible {
   mask: radial-gradient(circle, transparent 62%, #000 63%);
   pointer-events: none;
 }
-.hud[data-rage] .pad {
-  border-color: #ff8a3c;
-  color: #ffd9a1;
-}
-.hud[data-rage] .pad-strike { box-shadow: 0 0 26px 2px rgb(255 110 30 / .45); }
 .dmg.guard {
   font-size: 1.15rem;
   color: #9fd0ff;

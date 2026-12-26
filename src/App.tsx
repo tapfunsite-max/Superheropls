@@ -53,6 +53,7 @@ export default function App() {
   // ?touch=1 forces the on-screen pads on, ?touch=0 hides them: a way to check
   // the pads independently of pointer detection on a device we cannot inspect.
   const forced = new URLSearchParams(window.location.search).get("touch");
+  const debug = new URLSearchParams(window.location.search).get("debug") === "1";
   const [touch, setTouch] = useState(() => (forced === null ? isTouch() : forced === "1"));
   const [best, setBest] = useState(readBest);
   const [gate, setGate] = useState(false);
@@ -215,6 +216,11 @@ export default function App() {
         style={rotated ? { width: sw, height: sh, transformOrigin: "top left", transform: `translateX(${view.w}px) rotate(90deg)` } : { width: "100%", height: "100%" }}
       >
         <div ref={host} className="absolute inset-0" />
+        {debug && (
+          <div className="pointer-events-none fixed bottom-1 left-1 z-[70] whitespace-pre rounded bg-black/75 px-2 py-1 font-mono text-[11px] leading-tight text-white">
+            {`touch=${touch} pads=${touch ? "on" : "off"} ${view.w}x${view.h} dpr=${Math.round(devicePixelRatio * 100) / 100} ${rotated ? "rotated" : "flat"}`}
+          </div>
+        )}
         <div ref={numbers} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
         {phase === "loading" && <Loader progress={load.f} stage={load.stage} failed={failed} />}
