@@ -272,6 +272,11 @@ export class Game {
     this.renderer.setRenderTarget(null);
     await compiled;
     if (this.disposed) return;
+    // Warm the lit fire-light program variants too, so the first flame burst never hitches on a shader compile.
+    const vfxLights = this.vfx.group.children.filter((c) => (c as THREE.PointLight).isPointLight) as THREE.PointLight[];
+    for (const l of vfxLights) l.visible = true;
+    await this.renderer.compileAsync(s, this.view.cam).catch(() => undefined);
+    for (const l of vfxLights) l.visible = false;
     const gl = this.renderer.getContext();
     gl.getError();
     this.draw();
@@ -327,6 +332,7 @@ export class Game {
     if (!next.dynamicRes) this.dynScale = 1;
     if (next.adaptive) this.autoTier = 0;
     this.framesSinceShadow = 0;
+    this.fireLights();
     if (shadows) {
       this.sun.castShadow = next.shadows > 0;
       if (next.shadows > 0) {
@@ -454,7 +460,10 @@ export class Game {
       const prev = this.autoTier;
       if (this.fps < goal * 0.72) this.autoTier = Math.min(3, this.autoTier + 1);
       else if (this.fps > goal * 0.94 && this.autoTier > 0) this.autoTier--;
-      if (prev !== this.autoTier) this.resize();
+      if (prev !== this.autoTier) {
+        this.resize();
+        this.fireLights();
+      }
     }
     if (!this.settings.dynamicRes) return;
     const prev = this.dynScale;
@@ -710,6 +719,7 @@ export class Game {
         if (e.power < 0) fx.flame(e.at, 2, 0.3, 0.09, 1.3);
         else {
           this.fire.spawnDome(e.at, 2.0 + e.power * 0.9, 0.44);
+          this.vfx.flameLight(e.at, 2.4);
           fx.blast(e.at, e.dir, e.power);
           this.env.trample.splat(e.at.x, e.at.z, 1, 0, 1.2, 1.2, 1, 0.95);
           this.flashE = Math.max(this.flashE, 11);
@@ -739,6 +749,7 @@ export class Game {
       case "pillar":
         this.fire.spawnPillar(e.at, e.radius, e.height, 1.05);
         this.fire.spawnDome(e.at, e.radius * 1.4, 0.45);
+        this.vfx.flameLight(new THREE.Vector3(e.at.x, 1.3, e.at.z), 2.8);
         fx.slam(e.at, 1.1);
         fx.smoke(new THREE.Vector3(e.at.x, e.height * 0.7, e.at.z), 4, 0.6, 0.7, 1.4);
         this.pillarTops.push({ x: e.at.x, z: e.at.z, h: e.height, t: this.now });
@@ -933,6 +944,11 @@ export class Game {
     return out.copy(p[B.footR]).lerp(p[B.toeR], 0.45);
   }
 
+  /** fire light budget: flame illumination is real lighting, so it is the first thing spent down */
+  private fireLights() {
+    this.vfx.setQuality(this.settings.adaptive && this.autoTier >= 2 ? 1 : 2);
+  }
+
   /** the settings, after the adaptive tier has had its say */
   private get eff() {
     const s = this.settings;
@@ -1028,7 +1044,7 @@ export class Game {
           ? THREE.MathUtils.smoothstep(hp.t, 0.08, 0.6)
           : 0;
     const chargePos = this.tmp.copy(fL).lerp(fR, 0.5);
-    this.fire.update(dt, this.now, this.rageGlow, fL, fR, dirL, dirR, beamCharging, chargePos, w.projectiles, this.view.view === "first");
+    this.fire.update(dt, this.now, this.rageGlow, fL, fR, dirL, dirR, beamCharging, chargePos, w.projectiles, this.view.view === "first", this.view.cam);
 
     // Subtle rising flame wisps from the blazing fists & footsteps (skipped on fists in first-person so no sprite blocks the lens)
     if (this.rageGlow > 0.15 && dt > 0 && Math.random() < dt * 36) {

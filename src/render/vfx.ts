@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { NOISE_GLSL } from "../engine/hero";
+import { FIRE_GLSL } from "./fire";
 
 /**
  * Live effects. Particles and rings are ring buffers on the GPU; empty pools
@@ -196,6 +197,12 @@ export class Vfx {
   private nMarks = 0;
   private nBars = 0;
   private time = 0;
+  /* pooled fire lights: real flicker so flame grounds the scene; budget set via setQuality() */
+  private lights: THREE.PointLight[] = [];
+  private lightPow: number[] = [];
+  private lightUntil: number[] = [];
+  private lightNext = 0;
+  private lightBudget = 0;
 
   constructor() {
     const additive = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } as const;
@@ -220,7 +227,7 @@ export class Vfx {
   float k = aA.w<.5 ? 3.2 : 2.4; vec3 p, vel;
   if(aA.w>4.5){ // flame puff: rises, curls, swells
       float kk = 1.-exp(-3.4*t); p = aO+aV*(1.-exp(-2.2*t))/2.2 + vec3(sin(t*7.+aR*40.), 1.6+aR*.9, cos(t*6.4+aR*30.))*t*t*1.1;
-      vec4 cf = viewMatrix*vec4(p,1.); cf.xy += position.xy*aA.z*(.55+1.75*kk); gl_Position = projectionMatrix*cf; return; }
+      vec4 cf = viewMatrix*vec4(p,1.); cf.xy += position.xy*aA.z*(.62+1.95*kk); gl_Position = projectionMatrix*cf; return; }
   if(aA.w>1.5 && aA.w<3.5){ p = aO+aV*t; vel = aV; }
   else { float e = exp(-k*t); p = aO+aV*(1.-e)/k; float g = aA.w<.5 ? 5.2 : .55; p.y -= .5*g*t*t; vel = aV*e-vec3(0.,g*t,0.);
     if(aA.w>.5) p += .12*vec3(sin(t*3.+aR*40.),sin(t*2.3+aR*20.),cos(t*2.7+aR*30.))*t;
@@ -231,18 +238,22 @@ export class Vfx {
   float s = aA.z*(1.-L*.7)*(aA.w>.5&&aA.w<1.5 ? .55+.45*sin(t*14.+aR*30.) : 1.);
   c.xy += dir*position.y*(s+st) + vec2(-dir.y,dir.x)*position.x*s;
   gl_Position = projectionMatrix*c;`),
-        fragmentShader: /* glsl */ `varying vec2 vQ; varying float vL, vK, vR;
+        fragmentShader: /* glsl */ `varying vec2 vQ; varying float vL, vK, vR; uniform float uT; ${FIRE_GLSL}
 void main(){ float d = max(abs(vQ.x),abs(vQ.y)*.96); float a = smoothstep(1.,.15,length(vec2(vQ.x,vQ.y*vQ.y*vQ.y)));
   if(vK>4.5){
-    // tongue of flame: bright yellow heart, orange body, deep crimson lip, dark thin edge
-    float q = clamp(vL*1.35+vR*.18,0.,1.);
-    vec3 c = mix(vec3(1.,.85,.42), mix(vec3(1.,.42,.05), vec3(.5,.05,.015), smoothstep(.35,1.,q)), smoothstep(.05,.55,q));
-    gl_FragColor = vec4(c*a*1.15*pow(max(1.-vL,0.),.85)*step(d,1.),1.); return; }
+    // tongue of flame: blackbody core boiling through turbulence, crimson crust, soft dark edge
+    float n = fireN(vec3(vQ*3.5+vR*13., vR*31.-vL*4.), uT, 5.2, 1.35);
+    float q = clamp(vL*1.25+(n-.5)*.8+vR*.16,0.,1.);
+    float crust = smoothstep(.62,.84,q)*(1.-smoothstep(.9,1.05,q));
+    float temp = clamp(.88-q*.95+(n-.5)*.28,.02,1.);
+    vec3 c = fireT(temp)*(1.-crust*.55);
+    float body = smoothstep(1.,.28,length(vec2(vQ.x,vQ.y*vQ.y*vQ.y))+(n-.5)*.28);
+    gl_FragColor = vec4(c*body*2.2*pow(max(1.-vL,0.),.8)*step(d,1.),1.); return; }
   if(vK>3.5){ // cyan-gold vanish flash
     vec3 c = mix(vec3(.7,.96,1.), vec3(1.,.86,.45), vL);
     gl_FragColor = vec4(c*a*4.8*(1.-vL*vL)*step(d,1.),1.); return; }
   vec3 c = mix(vec3(1.,.82,.45),vec3(1.,.36,.06),smoothstep(0.,.9,vL+vR*.25));
-  gl_FragColor = vec4(c*a*(vK<.5?5.5:2.8)*(1.-vL*vL)*step(d,1.),1.); }`,
+  gl_FragColor = vec4(c*a*(vK<.5?6.5:2.8)*(1.-vL*vL)*step(d,1.),1.); }`,
       }),
       4,
     );
@@ -433,6 +444,41 @@ void main(){ float t = uNow*(.16+aR*.22)*(1.+uRage*1.8); vec3 p = position; floa
     this.group.add(embers);
   }
 
+  /* ---------- pooled fire lighting ---------- */
+
+  /** Flickering point lights that let fire illuminate the ground, stones and bodies. budget 0 = off. */
+  setQuality(budget: number) {
+    budget = Math.max(0, Math.min(Math.round(budget), 3));
+    if (budget === this.lightBudget && this.lights.length) return;
+    this.lightBudget = budget;
+    while (this.lights.length > budget) {
+      const l = this.lights.pop()!;
+      this.lightPow.pop();
+      this.lightUntil.pop();
+      this.group.remove(l);
+      l.dispose();
+    }
+    while (this.lights.length < budget) {
+      const l = new THREE.PointLight(0xff7a26, 0, 11, 1.8);
+      l.visible = false;
+      this.lights.push(l);
+      this.lightPow.push(0);
+      this.lightUntil.push(-1);
+      this.group.add(l);
+    }
+  }
+
+  /** Claim a pooled fire light for ~0.1s; burning spawners call this every frame they stay lit. */
+  flameLight(at: THREE.Vector3, power: number) {
+    if (this.lightBudget <= 0) return;
+    const i = this.lightNext;
+    this.lightNext = (this.lightNext + 1) % this.lightBudget;
+    const l = this.lights[i];
+    l.position.set(at.x, at.y + 0.18, at.z);
+    if (power > this.lightPow[i] || this.time > this.lightUntil[i]) this.lightPow[i] = power;
+    this.lightUntil[i] = this.time + 0.11;
+  }
+
   /* ---------- spawners ---------- */
 
   spark(o: THREE.Vector3, vx: number, vy: number, vz: number, life: number, size: number, kind: number, delay = 0) {
@@ -553,6 +599,7 @@ void main(){ float t = uNow*(.16+aR*.22)*(1.+uRage*1.8); vec3 p = position; floa
   }
 
   flame(at: THREE.Vector3, n = 4, spread = 0.2, size = 0.09, rise = 1) {
+    if (n > 0) this.flameLight(at, Math.min(1.6, 0.4 + n * size * 2.4 + rise * 0.2));
     for (let i = 0; i < n; i++)
       this.spark(
         new THREE.Vector3(at.x + S() * spread, at.y + S() * spread * 0.7, at.z + S() * spread),
@@ -605,6 +652,15 @@ void main(){ float t = uNow*(.16+aR*.22)*(1.+uRage*1.8); vec3 p = position; floa
     this.uNow.value = now;
     this.uRage.value = rage;
     this.nMarks = this.nBars = 0;
+    for (let i = 0; i < this.lights.length; i++) {
+      const on = this.time <= this.lightUntil[i];
+      const l = this.lights[i];
+      l.visible = on;
+      if (on) {
+        const fl = 0.74 + 0.16 * Math.sin(now * 31 + i * 17) + 0.1 * Math.sin(now * 57 + i * 31);
+        l.intensity = this.lightPow[i] * 2.8 * fl;
+      } else l.intensity = 0;
+    }
   }
   mark(x: number, z: number, radius: number, progress: number, color: THREE.Color, target: boolean) {
     if (this.nMarks >= MAX_MARKS) return;

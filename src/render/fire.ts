@@ -5,32 +5,59 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
  * Volumetric 3D fire effects for Fiery Rage, Solar Kamehameha, Crimson Susanoo,
  * Fire Pillars, Blazing Fireballs/Meteors, and Instant Transmission.
  *
- * Everything is low-poly procedural geometry with fast procedural plasma shaders
- * and hidden (`visible = false`) whenever inactive, so calm combat pays zero cost.
+ * Photoreal-leaning fire on a game budget, with no raymarching:
+ *  - one shared blackbody temperature ramp (fireT) and one upward-advected,
+ *    domain-warped turbulence field (fireN), so every flame shares the same
+ *    physical palette and the same sense of motion;
+ *  - fake-volume shading: emission follows the optical path through the body —
+ *    bright where the view passes through more flame, thin and dark at grazing
+ *    silhouettes — plus boiling dark crust patches. The opposite of a rim-lit
+ *    glow balloon, which is what makes fire read as plastic;
+ *  - HDR emission well above 1.0 so the post bloom turns hot cores into real glow;
+ *  - nested shells (pillars, fireballs, blast domes) give parallax depth cheaply;
+ *  - fireballs stretch along their velocity and swim through a world-anchored
+ *    noise field, so the flame stays in the air while the ball moves through it;
+ *  - everything is hidden when inactive, so calm combat pays zero GPU cost.
  */
 
-const FIRE_NOISE = /* glsl */ `
+/** Shared procedural fire library; the particle shaders in vfx.ts import this too. */
+export const FIRE_GLSL = /* glsl */ `
 float fh(vec3 p){ p = fract(p*.3183099+.1); p *= 17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float fn(vec3 x){
   vec3 i=floor(x), f=fract(x); f=f*f*(3.-2.*f);
   return mix(mix(mix(fh(i),fh(i+vec3(1,0,0)),f.x),mix(fh(i+vec3(0,1,0)),fh(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(fh(i+vec3(0,0,1)),fh(i+vec3(1,0,1)),f.x),mix(fh(i+vec3(0,1,1)),fh(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
-float fbm2f(vec3 p){ return fn(p)*.65 + fn(p*2.15 + vec3(3.1,-1.7,2.3))*.35; }
-vec3 fireRamp(float t){
-  // Rich, saturated magma-crimson -> vivid flame-orange -> bright gold -> tight white-hot core
-  vec3 c = mix(vec3(.42,.02,.004), vec3(.95,.18,.015), smoothstep(.05,.48,t));
-  c = mix(c, vec3(1.,.55,.06), smoothstep(.48,.82,t));
-  return mix(c, vec3(1.,.94,.65), smoothstep(.86,1.,t));
+float fbm2f(vec3 p){ return fn(p)*.62 + fn(p*2.37 + vec3(3.1,-1.7,2.3))*.38; }
+float fbm3f(vec3 p){ return fn(p)*.46 + fn(p*2.13 + vec3(1.6,4.2,2.9))*.31 + fn(p*4.41 + vec3(-2.4,1.3,5.1))*.23; }
+// Cheap upward-advected turbulence for large surfaces (no domain warp).
+float fireN2(vec3 p, float t, float adv){ vec3 q = p; q.y -= t*adv; return fbm3f(q); }
+// Upward-advected, domain-warped flame turbulence: large curls torn by fast fine detail.
+float fireN(vec3 p, float t, float adv, float warp){
+  vec3 q = p; q.y -= t*adv;
+  float wa = fbm2f(q*1.61 + vec3(0., -t*.5, 11.31));
+  float wb = fbm2f(q*1.61 + vec3(5.2, -t*.42, 1.7));
+  return fbm3f(q + vec3(wa - .5, 0., wb - .5) * warp);
+}
+// Blackbody-ish temperature ramp: ember crimson -> orange -> amber -> yellow -> white-hot.
+vec3 fireT(float t){
+  t = clamp(t, 0., 1.);
+  vec3 c = mix(vec3(.018,.0012,0.), vec3(.55,.028,.004), smoothstep(.02,.30,t));
+  c = mix(c, vec3(1.,.13,.012), smoothstep(.30,.52,t));
+  c = mix(c, vec3(1.,.4,.03), smoothstep(.52,.70,t));
+  c = mix(c, vec3(1.,.66,.12), smoothstep(.70,.84,t));
+  c = mix(c, vec3(1.,.87,.42), smoothstep(.84,.93,t));
+  return mix(c, vec3(1.,.98,.9), smoothstep(.93,1.,t));
 }
 `;
 
 const ADD = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide } as const;
 
-interface ActivePillar { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t0: number; dur: number; maxR: number; maxH: number }
-interface ActiveDome { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t0: number; dur: number; maxR: number }
+interface ActivePillar { root: THREE.Group; uL: { value: number }; uH: { value: number }; t0: number; dur: number; maxR: number; maxH: number }
+interface ActiveDome { root: THREE.Group; uL: { value: number }; t0: number; dur: number; maxR: number }
 interface ActiveSlash { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t0: number; dur: number }
 interface ActiveWarp { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t0: number; dur: number }
+interface Orb { root: THREE.Group; outer: THREE.Mesh; mid: THREE.Mesh; core: THREE.Mesh; prev: THREE.Vector3; fresh: boolean }
 
 /** Build a stylized low-poly Susanoo torso (ribcage, pauldrons, armored chest, horned samurai helm, blazing eyes). */
 function buildSusanooBody() {
@@ -232,12 +259,14 @@ export class FireFX {
   // 4. Sweeping blade slash wave meshes
   private slashes: ActiveSlash[] = [];
 
-  // 5. Volumetric 3D Fire Pillars
+  // 5. Volumetric 3D Fire Pillars — three nested shells: wispy veil, rolling mid-fire, white-hot bore
   private pillars: ActivePillar[] = [];
 
   // 6. 3D Blazing Fireballs & Meteors (synced directly to live world projectiles)
-  private orbs: THREE.Mesh[] = [];
-  private orbMat: THREE.ShaderMaterial;
+  private orbs: Orb[] = [];
+  private orbOuterMat: THREE.ShaderMaterial;
+  private orbMidMat: THREE.ShaderMaterial;
+  private orbCoreMat: THREE.ShaderMaterial;
 
   // 7. Expanding 3D Fire Blast Domes
   private domes: ActiveDome[] = [];
@@ -247,7 +276,10 @@ export class FireFX {
 
   private time = 0;
   private tmpQ = new THREE.Quaternion();
+  private tmpQb = new THREE.Quaternion();
   private tmpV = new THREE.Vector3();
+  private tmpA = new THREE.Vector3();
+  private tmpB = new THREE.Vector3();
   private tmpUp = new THREE.Vector3(0, 1, 0);
 
   constructor() {
@@ -257,8 +289,8 @@ export class FireFX {
       ...ADD,
       vertexShader: /* glsl */ `
 uniform float uTime, uPower, uAnt;
-varying vec2 vUv; varying float vRim;
-${FIRE_NOISE}
+varying vec2 vUv;
+${FIRE_GLSL}
 void main(){
   vUv = uv;
   vec3 p = position;
@@ -268,24 +300,25 @@ void main(){
   float ant = 1. + uAnt*(.9 + .5*sin(uTime*34.));
   p.xz *= (1. + h*(.45 + .55*n) * (.7 + .5*uPower)) * (1. + uAnt*h*.5);
   p.y *= ant;
-  p.x += sin(uTime*16. + p.y*14.) * .035 * h;
-  p.z += cos(uTime*14. + p.y*12.) * .035 * h;
-  vec4 mv = modelViewMatrix * vec4(p, 1.);
-  vec3 N = normalize(normalMatrix * normal);
-  vRim = 1. - abs(dot(N, normalize(-mv.xyz)));
-  gl_Position = projectionMatrix * mv;
+  p.x += sin(uTime*16. + p.y*14.) * .04 * h;
+  p.z += cos(uTime*14. + p.y*12.) * .04 * h;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
 }`,
       fragmentShader: /* glsl */ `
 uniform float uTime, uPower, uAnt;
-varying vec2 vUv; varying float vRim;
-${FIRE_NOISE}
+varying vec2 vUv;
+${FIRE_GLSL}
 void main(){
   float h = vUv.y;
-  float n = fbm2f(vec3(vUv.x*8., h*5.5 - uTime*9.5, uTime*1.8));
-  float mask = smoothstep(.0, .2, h) * smoothstep(1., .18, h + (n-.5)*.7);
-  float hot = clamp((1.-h)*.85 + n*.45 + vRim*.18 + uAnt*.25, 0., 1.);
-  vec3 col = fireRamp(hot);
-  gl_FragColor = vec4(col * mask * (.55 + uPower*.5 + uAnt*.75), 1.);
+  // rising turbulence, hottest and densest down at the knuckles
+  float n = fireN(vec3(vUv.x*7., h*4.2, 1.7), uTime, 2.4, 1.15);
+  float core = 1. - h;
+  float temp = clamp(.14 + core*.62 + (n-.42)*.95 + uAnt*.28 + uPower*.12, 0., 1.);
+  // ragged tongue mask torn by the turbulence
+  float mask = smoothstep(.02, .2, h) * smoothstep(1.05, .22, h + (n-.5)*.9);
+  vec3 col = fireT(temp);
+  float flick = .8 + .25*sin(uTime*27. + n*11.);
+  gl_FragColor = vec4(col * mask * (1. + uPower*.9 + uAnt*1.1) * (.5 + core*1.1) * flick, 1.);
 }`,
     });
     const makeFist = () => {
@@ -310,12 +343,12 @@ void main(){
         ...ADD,
         vertexShader: /* glsl */ `
 uniform float uTime, uAmt;
-varying vec3 vN, vV, vP;
-${FIRE_NOISE}
+varying vec3 vP, vN, vV;
+${FIRE_GLSL}
 void main(){
+  vP = position;
   float n = fn(position*9. + vec3(uTime*8., -uTime*10., uTime*6.));
   vec3 p = position * (.4 + uAmt*.85) * (.85 + .32*n);
-  vP = position;
   vec4 mv = modelViewMatrix * vec4(p, 1.);
   vN = normalize(normalMatrix * normal);
   vV = normalize(-mv.xyz);
@@ -323,14 +356,18 @@ void main(){
 }`,
         fragmentShader: /* glsl */ `
 uniform float uTime, uAmt;
-varying vec3 vN, vV, vP;
-${FIRE_NOISE}
+varying vec3 vP, vN, vV;
+${FIRE_GLSL}
 void main(){
-  float f = 1. - abs(dot(normalize(vN), normalize(vV)));
-  float n = fbm2f(vP*7.5 + vec3(uTime*9., -uTime*11., 0.));
-  // Bright white-gold core fading into deep crimson-orange corona at the rim
-  vec3 col = fireRamp(clamp(.2 + (1.-f)*.72 + (n-.5)*.45, 0., 1.));
-  gl_FragColor = vec4(col * (.75 + .95*uAmt) * (.45 + .55*(1.-f*.4)), 1.);
+  // optical path: looking through the middle of the orb passes through more plasma
+  float body = pow(clamp(abs(dot(normalize(vN), normalize(vV))), 0., 1.), .6);
+  float n = fireN(vP*7.5 + vec3(0., -uTime*2.2, 3.7), uTime, 2.2, 1.5);
+  // boiling dark crust patches where the surface cools
+  float crust = smoothstep(.46, .66, n);
+  float temp = clamp(.3 + body*.52 + (n-.48)*.85, 0., 1.) * (1. - crust*.38);
+  vec3 col = fireT(temp);
+  float flick = .84 + .16*sin(uTime*24. + n*10.);
+  gl_FragColor = vec4(col * (.7 + 2.3*uAmt) * (.4 + body*1.5) * flick, 1.);
 }`,
       }),
     );
@@ -359,12 +396,15 @@ void main(){
   gl_Position = projectionMatrix * mv;
 }`,
         fragmentShader: /* glsl */ `
-uniform float uPower; varying vec2 vUv; varying float vRim;
+uniform float uTime, uPower; varying vec2 vUv; varying float vRim;
+${FIRE_GLSL}
 void main(){
   float endFade = smoothstep(0., .03, vUv.y) * smoothstep(1., .86, vUv.y);
-  // a crisp white-gold heart with a burning orange skin — the beam's spine stays readable
-  vec3 col = mix(vec3(1.,.62,.14), vec3(1.,.97,.85), smoothstep(.45, .95, vRim));
-  gl_FragColor = vec4(col * (1.15 * uPower) * endFade, 1.);
+  // dense plasma down the bore: white-hot heart, amber skin, dark silhouette edge
+  float body = pow(clamp(vRim, 0., 1.), .8);
+  float n = fn(vec3(vUv.x*9., vUv.y*60. - uTime*26., 4.1));
+  vec3 col = fireT(clamp(.62 + body*.38 + (n-.5)*.22, 0., 1.));
+  gl_FragColor = vec4(col * (1.7 + 3.4*body) * uPower * endFade, 1.);
 }`,
       }),
     );
@@ -378,8 +418,8 @@ void main(){
         uniforms: this.beamU,
         ...ADD,
         vertexShader: /* glsl */ `
-uniform float uTime, uPower; varying vec2 vUv; varying float vRim;
-${FIRE_NOISE}
+uniform float uTime, uPower; varying vec2 vUv; varying float vBody;
+${FIRE_GLSL}
 void main(){
   vUv = uv;
   vec3 p = position;
@@ -388,22 +428,21 @@ void main(){
   float n = fn(vec3(cos(ang)*2., sin(ang)*2., p.z*10. - uTime*24.));
   p.xy *= (.82 + .32*n + .16*helix) * uPower;
   vec4 mv = modelViewMatrix * vec4(p, 1.);
-  vRim = 1. - abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
+  vBody = pow(clamp(abs(dot(normalize(normalMatrix*normal), normalize(-mv.xyz))), 0., 1.), .55);
   gl_Position = projectionMatrix * mv;
 }`,
         fragmentShader: /* glsl */ `
-uniform float uTime, uPower; varying vec2 vUv; varying float vRim;
-${FIRE_NOISE}
+uniform float uTime, uPower; varying vec2 vUv; varying float vBody;
+${FIRE_GLSL}
 void main(){
-  float n = fbm2f(vec3(vUv.x*6. + vUv.y*6., vUv.y*16. - uTime*26., uTime*3.));
+  float n = fireN2(vec3(vUv.x*6. + vUv.y*5., vUv.y*16., 3.1), uTime, 7.5);
   float endFade = smoothstep(0., .04, vUv.y) * smoothstep(1., .8, vUv.y);
   // dark helical grooves carve the mantle into twisting flame ropes instead of a glow tube
   float rope = sin((vUv.x*9. + vUv.y*4. - uTime*20.)*3.14159)*.5+.5;
-  float groove = .45 + .55*rope;
-  float spiral = smoothstep(.28, .82, n);
-  float edge = .28 + .72*pow(vRim, 1.35);
-  vec3 col = fireRamp(clamp(.1 + spiral*.7 + (1.-groove)*.15, 0., 1.));
-  gl_FragColor = vec4(col * edge * groove * (.4 + spiral*.85) * .85 * uPower * endFade, 1.);
+  float groove = .42 + .58*rope;
+  float temp = clamp(.34 + vBody*.42 + (n-.5)*.8, 0., 1.);
+  vec3 col = fireT(temp);
+  gl_FragColor = vec4(col * vBody * groove * (.55 + n*.55) * .95 * uPower * endFade, 1.);
 }`,
       }),
     );
@@ -417,7 +456,7 @@ void main(){
       uniforms: this.beamU,
       ...ADD,
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-      fragmentShader: `uniform float uPower; void main(){ gl_FragColor = vec4(vec3(1.,.42,.06) * 1.15 * uPower, 1.); }`,
+      fragmentShader: `uniform float uPower; void main(){ gl_FragColor = vec4(vec3(1.,.42,.06) * 1.9 * uPower, 1.); }`,
     });
     for (let i = 0; i < 6; i++) {
       const rm = new THREE.Mesh(ringGeo, ringMat);
@@ -441,11 +480,11 @@ void main(){
       vertexShader: /* glsl */ `
 uniform float uTime, uAlpha;
 varying vec3 vN, vV, vW; varying float vY;
-${FIRE_NOISE}
+${FIRE_GLSL}
 void main(){
   vec3 p = position;
   float n = fn(p*2.6 + vec3(0., -uTime*5.2, uTime*1.8));
-  p += normal * (n - .45) * .085;
+  p += normal * (n - .45) * .09;
   vec4 w = modelMatrix * vec4(p, 1.);
   vW = w.xyz; vY = p.y;
   vN = normalize(mat3(modelMatrix) * normal);
@@ -455,16 +494,16 @@ void main(){
       fragmentShader: /* glsl */ `
 uniform float uTime, uAlpha;
 varying vec3 vN, vV, vW; varying float vY;
-${FIRE_NOISE}
+${FIRE_GLSL}
 void main(){
   float rim = 1. - abs(dot(normalize(vN), normalize(vV)));
-  float n = fbm2f(vW*vec3(1.5, 1.0, 1.5) + vec3(0., -uTime*4.2, uTime*.9));
-  // Rich crimson-ember Susanoo armor so every rib, pauldron & horn stays crisp without whiteout
-  float f = (.18 + pow(rim, 1.65) * 1.25) * (.5 + .75 * n);
-  vec3 col = mix(vec3(.78, .05, .01), vec3(1., .36, .04), clamp(rim*.65 + n*.45, 0., 1.));
-  col = mix(col, vec3(1., .76, .24), smoothstep(.8, 1.35, f));
+  float n = fireN2(vW*vec3(1.5, 1.0, 1.5) + vec3(0., -uTime*4.2, uTime*.9), uTime, 3.2);
+  // spectral crimson armor: ember ramp kept away from white so ribs and horns stay readable
+  float f = (.2 + pow(rim, 1.7)*1.1) * (.42 + .8*n);
+  float temp = clamp(.2 + n*.4 + rim*.22, 0., .8);
+  vec3 col = mix(vec3(.66,.03,.006), fireT(temp), .72);
   float fadeY = smoothstep(-.2, .9, vY);
-  gl_FragColor = vec4(col * f * uAlpha * .72 * fadeY, 1.);
+  gl_FragColor = vec4(col * f * uAlpha * .95 * fadeY, 1.);
 }`,
     });
 
@@ -476,12 +515,14 @@ varying vec2 vUv; varying vec3 vW;
 void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: /* glsl */ `
 uniform float uTime, uAlpha; varying vec2 vUv; varying vec3 vW;
-${FIRE_NOISE}
+${FIRE_GLSL}
 void main(){
-  float n = fbm2f(vec3(vUv.x*10. - uTime*12., vUv.y*5., uTime*2.));
-  float edge = smoothstep(.65, .0, vUv.y);
-  vec3 col = fireRamp(clamp(.22 + edge*.68 + n*.25, 0., 1.));
-  gl_FragColor = vec4(col * (.75 + edge*1.1) * uAlpha, 1.);
+  // the sharp edge (vUv.y = 0) burns white-hot; the spine smokes crimson
+  float edge = smoothstep(.62, .0, vUv.y);
+  float n = fireN2(vec3(vUv.x*12., vUv.y*4., 7.7), uTime, 6.5);
+  float temp = clamp(.4 + edge*.52 + (n-.5)*.5, 0., 1.);
+  vec3 col = fireT(temp);
+  gl_FragColor = vec4(col * (.65 + edge*1.7 + n*.4) * uAlpha * 1.7, 1.);
 }`,
     });
 
@@ -513,15 +554,16 @@ varying vec2 vP;
 void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
         fragmentShader: /* glsl */ `
 uniform float uTime, uL; varying vec2 vP;
-${FIRE_NOISE}
+${FIRE_GLSL}
 void main(){
   float r = (length(vP) - 2.2) / 5.4;
   float a = atan(vP.x, vP.y);
-  float n = fbm2f(vec3(a*4., r*6. - uTime*10., uL*5.));
-  float arc = smoothstep(0., .18, r) * smoothstep(1., .32, r - (n-.5)*.28) * smoothstep(2.0, 1.3, abs(a));
-  float edge = smoothstep(.18, .0, abs(r - .72));
-  vec3 col = fireRamp(clamp(.2 + edge*.7 + n*.3 - uL*.4, 0., 1.));
-  gl_FragColor = vec4(col * (arc*.85 + edge*1.5) * pow(max(1.-uL, 0.), 1.15), 1.);
+  float n = fireN(vec3(a*3.4, r*5.5, uL*4.), uTime, 5.5, 1.3);
+  float arc = smoothstep(0., .17, r) * smoothstep(1., .3, r - (n-.5)*.3) * smoothstep(2.0, 1.3, abs(a));
+  float edge = smoothstep(.2, .0, abs(r - .74));
+  float temp = clamp(.28 + edge*.6 + n*.34 - uL*.28, 0., 1.);
+  vec3 col = fireT(temp);
+  gl_FragColor = vec4(col * (arc*.9 + edge*2.) * pow(max(1.-uL, 0.), 1.1) * 1.8, 1.);
 }`,
       });
       const mesh = new THREE.Mesh(slashGeo, mat);
@@ -535,107 +577,169 @@ void main(){
     /* ---------- 5. Volumetric 3D Fire Pillars ---------- */
     const pillarGeo = new THREE.CylinderGeometry(1.15, 0.72, 1, 14, 10, true);
     pillarGeo.translate(0, 0.5, 0);
-    for (let i = 0; i < 8; i++) {
-      const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: this.uTime, uL: { value: 1 } },
+    const pillarShell = (uL: { value: number }, uH: { value: number }, s: { rad: number; adv: number; warp: number; bias: number; gain: number }) =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: this.uTime, uL, uH,
+          uRad: { value: s.rad }, uAdv: { value: s.adv }, uWarp: { value: s.warp }, uBias: { value: s.bias }, uGain: { value: s.gain },
+        },
         ...ADD,
         vertexShader: /* glsl */ `
-uniform float uTime, uL; varying vec2 vUv; varying float vRim;
-${FIRE_NOISE}
+uniform float uTime, uL, uRad, uAdv;
+varying vec2 vUv; varying float vBody;
+${FIRE_GLSL}
 void main(){
   vUv = uv;
   vec3 p = position;
   float ang = atan(p.z, p.x);
-  float twist = ang + p.y*4.5 - uTime*9.;
-  float n = fn(vec3(cos(twist)*1.8, p.y*5. - uTime*10., sin(twist)*1.8));
+  float twist = ang + p.y*4.2 - uTime*(4. + uAdv*.55);
+  float n = fn(vec3(cos(twist)*1.8, p.y*5. - uTime*uAdv*.5, sin(twist)*1.8));
   float grow = smoothstep(0., .18, uL);
   p.y *= grow;
-  p.xz *= (.65 + .55*n + .25*p.y) * (1. + uL*.35);
+  p.xz *= uRad * (.58 + .55*n + .3*max(p.y, 0.)) * (1. + uL*.3);
   vec4 mv = modelViewMatrix * vec4(p, 1.);
-  vRim = 1. - abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
+  vBody = pow(clamp(abs(dot(normalize(normalMatrix*normal), normalize(-mv.xyz))), 0., 1.), .55);
   gl_Position = projectionMatrix * mv;
 }`,
         fragmentShader: /* glsl */ `
-uniform float uTime, uL; varying vec2 vUv; varying float vRim;
-${FIRE_NOISE}
+uniform float uTime, uL, uH, uAdv, uWarp, uBias, uGain;
+varying vec2 vUv; varying float vBody;
+${FIRE_GLSL}
 void main(){
-  float n = fbm2f(vec3(vUv.x*6. + vUv.y*3., vUv.y*7. - uTime*12., uTime*2.));
-  float mask = smoothstep(0., .1, vUv.y) * smoothstep(1., .22, vUv.y + (n-.5)*.45);
+  // world-scaled column of flame: constant density and rise speed whatever the height
+  float n = fireN2(vec3(vUv.x*6. + vUv.y*2.2, vUv.y*uH*.9, 2.31), uTime, uAdv);
+  float mask = smoothstep(0., .1, vUv.y) * smoothstep(1.05, .22, vUv.y + (n-.5)*.55);
   float fade = smoothstep(0., .12, uL) * pow(max(1.-uL, 0.), 1.15);
-  vec3 col = fireRamp(clamp(.16 + (1.-vUv.y)*.48 + n*.42 + vRim*.2, 0., 1.));
-  gl_FragColor = vec4(col * mask * (.55 + vRim*.75) * .95 * fade, 1.);
+  float temp = clamp(uBias + (1.-vUv.y)*.4 + (n-.45)*.85 + vBody*.18, 0., 1.);
+  vec3 col = fireT(temp);
+  float flick = .82 + .18*sin(uTime*21. + n*9.);
+  gl_FragColor = vec4(col * mask * fade * uGain * (.45 + vBody*.95) * flick, 1.);
 }`,
       });
-      const mesh = new THREE.Mesh(pillarGeo, mat);
-      mesh.visible = false;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 5;
-      this.group.add(mesh);
-      this.pillars.push({ mesh, mat, t0: -10, dur: 1, maxR: 1.5, maxH: 7 });
+    for (let i = 0; i < 8; i++) {
+      const uL = { value: 1 };
+      const uH = { value: 7 };
+      const root = new THREE.Group();
+      for (const s of [
+        { rad: 0.95, adv: 3.2, warp: 1.7, bias: 0.1, gain: 0.5 },
+        { rad: 0.62, adv: 6.0, warp: 1.3, bias: 0.28, gain: 0.95 },
+        { rad: 0.32, adv: 9.5, warp: 0.9, bias: 0.46, gain: 1.75 },
+      ]) {
+        const mesh = new THREE.Mesh(pillarGeo, pillarShell(uL, uH, s));
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 5;
+        root.add(mesh);
+      }
+      root.visible = false;
+      this.group.add(root);
+      this.pillars.push({ root, uL, uH, t0: -10, dur: 1, maxR: 1.5, maxH: 7 });
     }
 
     /* ---------- 6. 3D Blazing Fireballs & Meteors ---------- */
     const orbGeo = new THREE.IcosahedronGeometry(0.45, 2);
-    this.orbMat = new THREE.ShaderMaterial({
+    const orbCoreGeo = new THREE.PlaneGeometry(1, 1);
+    const orbShellMat = (k: number, bias: number, gain: number) =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTime: this.uTime, uK: { value: k }, uBias: { value: bias }, uGain: { value: gain } },
+        ...ADD,
+        vertexShader: /* glsl */ `
+uniform float uTime;
+varying vec3 vN, vV, vW;
+${FIRE_GLSL}
+void main(){
+  vec3 p = position;
+  float n = fn(position*6. + vec3(0., -uTime*10., uTime*7.));
+  p *= .88 + .3*n;
+  vec4 w4 = modelMatrix * vec4(p, 1.);
+  vW = w4.xyz;
+  vN = normalize(mat3(modelMatrix) * normal);
+  vV = normalize(cameraPosition - vW);
+  gl_Position = projectionMatrix * viewMatrix * w4;
+}`,
+        fragmentShader: /* glsl */ `
+uniform float uTime, uK, uBias, uGain;
+varying vec3 vN, vV, vW;
+${FIRE_GLSL}
+void main(){
+  // the flame field stays put in the world: the ball swims through its own fire
+  float body = pow(clamp(abs(dot(normalize(vN), normalize(vV))), 0., 1.), uK);
+  float n = fireN(vW*3.4 + vec3(0., -uTime*2.6, uTime*1.2), uTime, 2.2, 1.55);
+  float crust = smoothstep(.45, .68, n);
+  float temp = clamp(uBias + body*.5 + (n-.48)*.85, 0., 1.) * (1. - crust*.4);
+  vec3 col = fireT(temp);
+  gl_FragColor = vec4(col * uGain * (.5 + body*1.25), 1.);
+}`,
+      });
+    this.orbOuterMat = orbShellMat(0.55, 0.2, 1.15);
+    this.orbMidMat = orbShellMat(0.5, 0.34, 1.5);
+    this.orbCoreMat = new THREE.ShaderMaterial({
       uniforms: { uTime: this.uTime },
       ...ADD,
-      vertexShader: /* glsl */ `
-uniform float uTime; varying vec3 vN, vV, vP;
-${FIRE_NOISE}
-void main(){
-  vP = position;
-  float n = fn(position*6. + vec3(0., -uTime*12., uTime*9.));
-  vec3 p = position * (.82 + .42*n);
-  vec4 mv = modelViewMatrix * vec4(p, 1.);
-  vN = normalize(normalMatrix * normal);
-  vV = normalize(-mv.xyz);
-  gl_Position = projectionMatrix * mv;
-}`,
+      vertexShader: `varying vec2 vQ; void main(){ vQ = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
       fragmentShader: /* glsl */ `
-uniform float uTime; varying vec3 vN, vV, vP;
-${FIRE_NOISE}
+uniform float uTime; varying vec2 vQ;
+${FIRE_GLSL}
 void main(){
-  float f = 1. - abs(dot(normalize(vN), normalize(vV)));
-  float n = fbm2f(vP*5. + vec3(uTime*8., -uTime*12., 0.));
-  vec3 col = fireRamp(clamp(.22 + (1.-f)*.55 + n*.35, 0., 1.));
-  gl_FragColor = vec4(col * (.95 + f*.65), 1.);
+  float r = length(vQ) * 2.;
+  float n = fn(vec3(vQ*6., uTime*7.));
+  float hot = smoothstep(1., .1, r + (n-.5)*.24);
+  gl_FragColor = vec4(fireT(.8 + .2*n) * hot * 3.4, 1.);
 }`,
     });
     for (let i = 0; i < 16; i++) {
-      const m = new THREE.Mesh(orbGeo, this.orbMat);
-      m.visible = false;
-      m.frustumCulled = false;
-      m.renderOrder = 5;
-      this.group.add(m);
-      this.orbs.push(m);
+      const root = new THREE.Group();
+      const outer = new THREE.Mesh(orbGeo, this.orbOuterMat);
+      const mid = new THREE.Mesh(orbGeo, this.orbMidMat);
+      mid.scale.setScalar(0.82);
+      const core = new THREE.Mesh(orbCoreGeo, this.orbCoreMat);
+      core.scale.setScalar(0.52);
+      for (const m of [outer, mid, core]) {
+        m.frustumCulled = false;
+        m.renderOrder = 5;
+      }
+      root.add(outer, mid, core);
+      root.visible = false;
+      this.group.add(root);
+      this.orbs.push({ root, outer, mid, core, prev: new THREE.Vector3(), fresh: true });
     }
 
     /* ---------- 7. Expanding 3D Fire Blast Domes ---------- */
     const domeGeo = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.58);
-    for (let i = 0; i < 8; i++) {
-      const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: this.uTime, uL: { value: 1 } },
+    const domeShellMat = (uL: { value: number }, bias: number, gain: number) =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTime: this.uTime, uL, uBias: { value: bias }, uGain: { value: gain } },
         ...ADD,
         vertexShader: /* glsl */ `
 varying vec3 vN, vV, vP;
 void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
         fragmentShader: /* glsl */ `
-uniform float uTime, uL; varying vec3 vN, vV, vP;
-${FIRE_NOISE}
+uniform float uTime, uL, uBias, uGain; varying vec3 vN, vV, vP;
+${FIRE_GLSL}
 void main(){
   float rim = 1. - abs(dot(normalize(vN), normalize(vV)));
-  float n = fbm2f(vP*4.2 + vec3(0., -uTime*8., uL*5.));
-  float hole = smoothstep(uL*.95 - .2, uL*.95 + .22, n);
-  vec3 col = fireRamp(clamp(.15 + rim*.55 + n*.35 - uL*.35, 0., 1.));
-  gl_FragColor = vec4(col * (.25 + pow(rim, 1.5)*1.2) * hole * pow(max(1.-uL, 0.), 1.2) * .85, 1.);
+  float body = pow(clamp(abs(dot(normalize(vN), normalize(vV))), 0., 1.), .6);
+  float n = fireN2(vP*4.2 + vec3(0., -uTime*8., uL*5.), uTime, 6.5);
+  // the blast front tears open noise-driven gaps as it expands
+  float hole = smoothstep(uL*1.02 - .22, uL*1.02 + .2, n);
+  float temp = clamp(uBias + .18 + rim*.4 + n*.4 - uL*.32, 0., 1.);
+  vec3 col = fireT(temp);
+  gl_FragColor = vec4(col * (.25 + body*1.35) * hole * pow(max(1.-uL, 0.), 1.15) * uGain, 1.);
 }`,
       });
-      const mesh = new THREE.Mesh(domeGeo, mat);
-      mesh.visible = false;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 5;
-      this.group.add(mesh);
-      this.domes.push({ mesh, mat, t0: -10, dur: 0.55, maxR: 3 });
+    for (let i = 0; i < 8; i++) {
+      const uL = { value: 1 };
+      const root = new THREE.Group();
+      const outer = new THREE.Mesh(domeGeo, domeShellMat(uL, 0, 1.55));
+      const inner = new THREE.Mesh(domeGeo, domeShellMat(uL, 0.3, 2.3));
+      inner.scale.setScalar(0.68);
+      for (const m of [outer, inner]) {
+        m.frustumCulled = false;
+        m.renderOrder = 5;
+      }
+      root.add(outer, inner);
+      root.visible = false;
+      this.group.add(root);
+      this.domes.push({ root, uL, t0: -10, dur: 0.55, maxR: 3 });
     }
 
     /* ---------- 8. Instant Transmission Warp Streaks ---------- */
@@ -653,7 +757,7 @@ void main(){
   float streak = smoothstep(0., .15, vUv.y) * smoothstep(1., .2, vUv.y);
   float pulse = pow(max(1. - uL, 0.), 1.8);
   vec3 col = mix(vec3(.45, .88, 1.), vec3(1., .95, .75), smoothstep(.3, .9, 1.-uL));
-  gl_FragColor = vec4(col * streak * pulse * 3.8, 1.);
+  gl_FragColor = vec4(col * streak * pulse * 4.2, 1.);
 }`,
       });
       const mesh = new THREE.Mesh(warpGeo, mat);
@@ -706,8 +810,10 @@ void main(){
     slot.dur = dur;
     slot.maxR = radius;
     slot.maxH = height;
-    slot.mesh.visible = true;
-    slot.mesh.position.set(at.x, 0, at.z);
+    slot.uH.value = height;
+    slot.root.visible = true;
+    slot.root.position.set(at.x, 0, at.z);
+    slot.root.scale.set(radius, height, radius);
   }
 
   spawnDome(at: THREE.Vector3, radius = 3.0, dur = 0.52) {
@@ -715,8 +821,8 @@ void main(){
     slot.t0 = this.time;
     slot.dur = dur;
     slot.maxR = radius;
-    slot.mesh.visible = true;
-    slot.mesh.position.set(at.x, Math.max(0.05, at.y), at.z);
+    slot.root.visible = true;
+    slot.root.position.set(at.x, Math.max(0.05, at.y), at.z);
   }
 
   spawnWarp(from: THREE.Vector3, to: THREE.Vector3) {
@@ -752,6 +858,7 @@ void main(){
     chargePos: THREE.Vector3,
     projectiles: { pos: THREE.Vector3; kind: string; power: number }[],
     firstPerson = false,
+    camera?: THREE.PerspectiveCamera,
   ) {
     this.time += dt;
     this.uTime.value = now;
@@ -845,12 +952,12 @@ void main(){
 
     // 5. Volumetric Fire Pillars
     for (const p of this.pillars) {
-      if (!p.mesh.visible) continue;
+      if (!p.root.visible) continue;
       const u = (this.time - p.t0) / p.dur;
-      if (u >= 1) p.mesh.visible = false;
+      if (u >= 1) p.root.visible = false;
       else {
-        p.mat.uniforms.uL.value = u;
-        p.mesh.scale.set(p.maxR, p.maxH, p.maxR);
+        p.uL.value = u;
+        p.root.scale.set(p.maxR, p.maxH, p.maxR);
       }
     }
 
@@ -858,24 +965,47 @@ void main(){
     let oi = 0;
     for (const pr of projectiles) {
       if (pr.kind === "crescent" || oi >= this.orbs.length) continue;
-      const m = this.orbs[oi++];
-      m.visible = true;
-      m.position.copy(pr.pos);
+      const o = this.orbs[oi++];
+      o.root.visible = true;
+      o.root.position.copy(pr.pos);
       const sc = (pr.kind === "meteor" ? 1.35 : 0.72) * (0.75 + pr.power * 0.35);
-      m.scale.setScalar(sc);
-      m.rotation.set(now * 6 + oi, now * 8, 0);
+      o.root.scale.setScalar(sc);
+      if (camera) o.root.quaternion.copy(camera.quaternion);
+      // stretch along the screen-space velocity: fast fireballs tear through the air
+      this.tmpA.copy(pr.pos).sub(o.prev);
+      const sp = this.tmpA.length();
+      if (o.fresh || sp > 6) {
+        this.tmpA.set(0, 0, 0);
+        o.fresh = false;
+      }
+      o.prev.copy(pr.pos);
+      if (camera && sp > 0.0015) {
+        this.tmpB.copy(this.tmpA).applyQuaternion(this.tmpQb.copy(camera.quaternion).invert());
+        const ang = Math.atan2(this.tmpB.y, this.tmpB.x);
+        const s = 1 + Math.min(sp * 2.6, 0.8);
+        o.outer.rotation.z = ang;
+        o.outer.scale.set(s, 1 / Math.sqrt(s), 1);
+        const s2 = 1 + (s - 1) * 0.6;
+        o.mid.rotation.z = ang;
+        o.mid.scale.set(0.82 * s2, 0.82 / Math.sqrt(s2), 0.82);
+      } else {
+        o.outer.rotation.z = 0;
+        o.outer.scale.set(1, 1, 1);
+        o.mid.rotation.z = 0;
+        o.mid.scale.set(0.82, 0.82, 0.82);
+      }
     }
-    for (; oi < this.orbs.length; oi++) this.orbs[oi].visible = false;
+    for (; oi < this.orbs.length; oi++) this.orbs[oi].root.visible = false;
 
     // 7. Expanding 3D Blast Domes
     for (const d of this.domes) {
-      if (!d.mesh.visible) continue;
+      if (!d.root.visible) continue;
       const u = (this.time - d.t0) / d.dur;
-      if (u >= 1) d.mesh.visible = false;
+      if (u >= 1) d.root.visible = false;
       else {
-        d.mat.uniforms.uL.value = u;
+        d.uL.value = u;
         const sc = d.maxR * (0.2 + 0.8 * (1 - Math.pow(1 - u, 3)));
-        d.mesh.scale.set(sc, sc * 0.85, sc);
+        d.root.scale.set(sc, sc * 0.85, sc);
       }
     }
 
