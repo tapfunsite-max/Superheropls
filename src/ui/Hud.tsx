@@ -238,7 +238,6 @@ export function Hud({ game, toStage, touch, padHost, stageW, scale, onPause, whe
 
       <p ref={move} className="move-label pointer-events-none absolute left-[max(1.2rem,env(safe-area-inset-left))] top-[21%] font-display text-3xl font-black leading-none opacity-0 [text-shadow:0_3px_14px_rgb(0_0_0/.85)]" />
 
-      <p ref={tiny} className="tiny-callout pointer-events-none absolute bottom-20 left-3 font-display text-[10px] font-extrabold tracking-[0.24em] text-[#7ff2c0] opacity-0 [text-shadow:0_2px_10px_#000]" />
 
       <div ref={banner} className="banner pointer-events-none absolute inset-x-0 top-[19%] text-center opacity-0">
         <p ref={bannerT} className="banner-t font-display font-black leading-none" />
