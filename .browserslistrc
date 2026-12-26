@@ -1,0 +1,7 @@
+# Tailwind CSS v4 targets these. Anything older (iOS < 16.4) lacks @property
+# and color-mix, so the UI degrades to unstyled controls there.
+iOS >= 16.4
+Safari >= 16.4
+ChromeAndroid >= 111
+last 2 Chrome versions
+last 2 Firefox versions
