@@ -10,6 +10,7 @@ interface Props {
   camView: string;
   toStage: ToStage;
   touch: boolean;
+  padHost: HTMLDivElement | null;
   scale: number;
   onPause: () => void;
   onPower: () => void;
@@ -23,7 +24,7 @@ const restart = (el: HTMLElement, cls: string) => {
 };
 
 /** Everything on screen during a fight. Values are written straight to the DOM at 30 Hz. */
-export function Hud({ game, toStage, touch, scale, onPause, wheel, camView, onPower, setCam }: Props) {
+export function Hud({ game, toStage, touch, padHost, scale, onPause, wheel, camView, onPower, setCam }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const padLayer = useRef<HTMLDivElement>(null);
   const hp = useRef<HTMLDivElement>(null);
@@ -242,14 +243,15 @@ export function Hud({ game, toStage, touch, scale, onPause, wheel, camView, onPo
       )}
 
       {touch ? (
-        // Portalled to <body>: the stage this HUD lives in is rotated and uses
-        // container-type: size, and iOS drops the composited subtree (~0.5 s
-        // after load). Outside it the pads are plain viewport-fixed DOM.
+        // Portalled out of this rotated stage into App's .touch-layer, which
+        // sits inside <main> but outside the transform/containment. Same
+        // compositing root as the canvas, so an iOS re-composite keeps it.
+        padHost &&
         createPortal(
-          <div ref={padLayer} className="touch-layer" data-hidden={wheel ? "1" : undefined}>
+          <div ref={padLayer} className="pad-mount" data-hidden={wheel ? "1" : undefined}>
             <Pads game={game} skillRef={skill} superRef={sup} scale={scale} />
           </div>,
-          document.body
+          padHost
         )
       ) : (
         <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-[13px] leading-relaxed text-[#f3ead9bf] [text-shadow:0_1px_5px_#000]">
