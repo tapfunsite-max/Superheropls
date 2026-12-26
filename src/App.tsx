@@ -50,7 +50,10 @@ export default function App() {
   const [panel, setPanel] = useState<"moves" | "settings" | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [pixels, setPixels] = useState("");
-  const [touch, setTouch] = useState(isTouch);
+  // ?touch=1 forces the on-screen pads on, ?touch=0 hides them: a way to check
+  // the pads independently of pointer detection on a device we cannot inspect.
+  const forced = new URLSearchParams(window.location.search).get("touch");
+  const [touch, setTouch] = useState(() => (forced === null ? isTouch() : forced === "1"));
   const [best, setBest] = useState(readBest);
   const [gate, setGate] = useState(false);
   const wantsFull = useRef(false);
