@@ -40,7 +40,7 @@ export function SettingsPanel({ settings, pixels, onChange, onResetPerf }: Props
           </button>
         ))}
       </div>
-      <div className="grid gap-x-10 @2xl:grid-cols-2">
+      <div className="grid gap-x-10 min-[672px]:grid-cols-2">
         <section>
           {head("Display")}
           {row("resolution", "Resolution", [["low", "1×"], ["medium", "1.5×"], ["high", "2×"], ["native", "Native"]], `Rendering at ${pixels}`)}

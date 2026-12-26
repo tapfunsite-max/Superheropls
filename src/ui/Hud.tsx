@@ -11,6 +11,7 @@ interface Props {
   toStage: ToStage;
   touch: boolean;
   padHost: HTMLDivElement | null;
+  stageW: number;
   scale: number;
   onPause: () => void;
   onPower: () => void;
@@ -24,7 +25,7 @@ const restart = (el: HTMLElement, cls: string) => {
 };
 
 /** Everything on screen during a fight. Values are written straight to the DOM at 30 Hz. */
-export function Hud({ game, toStage, touch, padHost, scale, onPause, wheel, camView, onPower, setCam }: Props) {
+export function Hud({ game, toStage, touch, padHost, stageW, scale, onPause, wheel, camView, onPower, setCam }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const padLayer = useRef<HTMLDivElement>(null);
   const hp = useRef<HTMLDivElement>(null);
@@ -135,7 +136,7 @@ export function Hud({ game, toStage, touch, padHost, scale, onPause, wheel, camV
 
   return (
     <div ref={root} data-wheel={wheel ? "1" : undefined} className="hud absolute inset-0">
-      <Surface game={game} toStage={toStage} />
+      <Surface game={game} toStage={toStage} stageW={stageW} />
 
       <div className="hud-safe pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3">
         <div className="w-[min(32%,300px)]">

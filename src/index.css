@@ -55,9 +55,11 @@ button,
   color: inherit;
   -webkit-font-smoothing: antialiased;
 }
-main > div {
-  container-type: size;
-}
+/*
+  No `container-type` anywhere: `contain: size` on the rotated stage made its
+  non-canvas children unreliable to paint on iOS. The container-query variants
+  (@xl/@2xl/@3xl) were replaced with plain media queries to match.
+*/
 button {
   cursor: pointer;
   touch-action: manipulation;
@@ -162,6 +164,16 @@ button:focus-visible {
 /* ---------- touch controls ----------
    Lives directly on <body>, outside the rotated stage, so no ancestor
    transform, containment or overflow can clip it away on iOS. */
+.ui-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482999;
+  will-change: transform;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  isolation: isolate;
+}
+
 .touch-layer {
   position: fixed;
   inset: 0;
