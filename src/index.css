@@ -1,0 +1,519 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Big Shoulders";
+  src: url("./assets/fonts/big-shoulders-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("./assets/fonts/familjen-grotesk-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Big Shoulders", "Arial Narrow", sans-serif;
+  --font-sans: "Familjen Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --color-slip: #f3ead9;
+  --color-leaf: #ffc463;
+  --color-glaze: #a9d6bf;
+  --color-soot: #0d090c;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #0d090c;
+  color: #f3ead9;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  /* iOS Safari inflates text in landscape unless this is pinned */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Tailwind's preflight makes every <button> transparent, and iOS gives it a
+   system look on top of that. Every interactive control states its own colour
+   here so it stays visible over the bright meadow behind it. */
+button,
+.pad,
+.btn,
+.btn-main,
+.seg,
+.preset,
+.chip-cam {
+  -webkit-appearance: none;
+  appearance: none;
+  color: inherit;
+  -webkit-font-smoothing: antialiased;
+}
+main > div {
+  container-type: size;
+}
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:focus-visible {
+  outline: 2px solid var(--color-leaf);
+  outline-offset: 2px;
+}
+
+.screen-safe {
+  padding: max(14px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+}
+.hud-safe {
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+}
+
+/* ---------- menus ---------- */
+.btn,
+.btn-main {
+  position: relative;
+  min-height: 48px;
+  padding: 0.5rem 1.4rem;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--color-slip);
+  /* a real surface, not a 13% tint: legible over sky, grass and fire alike */
+  background-color: rgb(13 9 12 / 0.72);
+  background-image: linear-gradient(180deg, rgb(243 234 217 / 0.16), rgb(243 234 217 / 0.04));
+  box-shadow: inset 0 0 0 1px rgb(243 234 217 / 0.38), 0 2px 10px rgb(0 0 0 / 0.45);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.85);
+  -webkit-clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+}
+.btn-main {
+  min-width: 11rem;
+  font-size: 1.75rem;
+  color: #1c1008;
+  background-color: var(--color-leaf, #ffc463);
+  background-image: linear-gradient(180deg, #ffd98f, var(--color-leaf, #ffc463) 55%, #e9a63f);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.5), 0 3px 14px rgb(0 0 0 / 0.5);
+  text-shadow: none;
+}
+@media (hover: hover) {
+  .btn:hover {
+    background-color: rgb(13 9 12 / 0.55);
+    background-image: linear-gradient(180deg, rgb(243 234 217 / 0.3), rgb(243 234 217 / 0.12));
+  }
+  .btn-main:hover {
+    background-color: #ffd58c;
+    background-image: linear-gradient(180deg, #ffe3ad, #ffd58c 55%, #f0b354);
+  }
+}
+.btn:active,
+.btn-main:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.seg {
+  min-width: 46px;
+  min-height: 36px;
+  padding: 0 0.7rem;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(243 234 217 / 0.88);
+  background-color: rgb(243 234 217 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(243 234 217 / 0.16);
+}
+.seg[aria-pressed="true"],
+.preset[aria-pressed="true"] {
+  background-color: var(--color-leaf, #ffc463);
+  background-image: none;
+  color: #1c1008;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4);
+}
+.preset {
+  min-height: 42px;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--color-slip);
+  background-color: rgb(13 9 12 / 0.6);
+  background-image: linear-gradient(180deg, rgb(243 234 217 / 0.12), rgb(243 234 217 / 0.03));
+  box-shadow: inset 0 0 0 1px rgb(243 234 217 / 0.3);
+}
+
+/* ---------- hud ---------- */
+.hud .pads,
+.hud .hud-safe {
+  transition: opacity 0.3s;
+}
+.hud[data-cine] .hud-safe {
+  opacity: 0.2;
+}
+/* impact frames dim the chrome, never the controls the player needs */
+.hud[data-cine] .pads {
+  opacity: 0.6;
+}
+.hud[data-wheel] .hud-safe,
+.hud[data-wheel] .pads {
+  opacity: 0.15;
+  pointer-events: none;
+}
+.bar {
+  position: relative;
+  overflow: hidden;
+  background: rgb(13 9 12 / 0.65);
+  box-shadow: inset 0 0 0 1px rgb(243 234 217 / 0.22);
+  transform: skewX(-18deg);
+}
+.bar-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+}
+.meter {
+  background: linear-gradient(90deg, #b9791f, #ffc463);
+}
+.meter[data-full="1"] {
+  animation: shimmer 0.7s linear infinite alternate;
+}
+@keyframes shimmer {
+  to {
+    filter: brightness(1.7);
+  }
+}
+
+.stick-base {
+  position: absolute;
+  left: max(100px, calc(env(safe-area-inset-left) + 90px));
+  top: calc(100% - 96px);
+  width: 124px;
+  height: 124px;
+  margin: -62px 0 0 -62px;
+  border-radius: 50%;
+  border: 2px solid rgb(243 234 217 / 0.55);
+  background: rgb(13 9 12 / 0.42);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.4);
+  opacity: 0.75;
+}
+.stick-knob {
+  position: absolute;
+  left: 35px;
+  top: 35px;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: rgb(243 234 217 / 0.8);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.45);
+}
+
+.pads {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: 260px;
+  height: 236px;
+  transform-origin: bottom right;
+  pointer-events: none;
+}
+.pad {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 2px solid rgb(243 234 217 / 0.68);
+  background: rgb(13 9 12 / 0.6);
+  color: var(--color-slip, #f3ead9);
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.9);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+  pointer-events: auto;
+  touch-action: none;
+}
+.pad[data-on] {
+  background: rgb(243 234 217 / 0.55);
+  color: #14100c;
+  text-shadow: none;
+  transform: scale(0.93);
+}
+.pad-strike {
+  right: 0;
+  bottom: 22px;
+  width: 92px;
+  height: 92px;
+  font-size: 1.45rem;
+  border-color: var(--color-leaf);
+}
+.pad-heavy {
+  right: 82px;
+  bottom: 88px;
+  width: 72px;
+  height: 72px;
+  font-size: 1.2rem;
+  border-color: #ff8a52;
+}
+.pad-jump {
+  right: 102px;
+  bottom: 6px;
+  width: 70px;
+  height: 70px;
+}
+.pad-dash {
+  right: 6px;
+  bottom: 126px;
+  width: 68px;
+  height: 68px;
+  border-color: var(--color-glaze);
+}
+.pad-guard {
+  right: 182px;
+  bottom: 12px;
+  width: 60px;
+  height: 60px;
+}
+.pad-skill {
+  right: 166px;
+  bottom: 88px;
+  width: 60px;
+  height: 60px;
+}
+.pad-super {
+  right: 82px;
+  bottom: 170px;
+  width: 62px;
+  height: 62px;
+}
+.pad-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: bottom;
+  transform: scaleY(0);
+  background: rgb(255 196 99 / 0.32);
+}
+.pad-super[data-ready="1"] {
+  border-color: var(--color-leaf);
+  color: #1c1008;
+  animation: ready 0.8s ease-in-out infinite alternate;
+}
+.pad-super[data-ready="1"] .pad-fill {
+  background: var(--color-leaf);
+}
+.pad-skill[data-ready="1"] {
+  border-color: var(--color-glaze);
+}
+@keyframes ready {
+  from {
+    box-shadow: 0 0 6px 0 #ffc463;
+  }
+  to {
+    box-shadow: 0 0 24px 6px #ffc463;
+  }
+}
+
+.threat {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+  border-top: 14px solid transparent;
+  border-bottom: 14px solid transparent;
+  border-left: 20px solid #ff4326;
+  filter: drop-shadow(0 0 8px #ff4326);
+}
+
+.dmg {
+  position: absolute;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.9);
+  animation: rise 0.65s ease-out forwards;
+}
+.dmg.heavy {
+  font-size: 2.1rem;
+  color: var(--color-leaf);
+}
+.dmg.hurt {
+  font-size: 1.9rem;
+  color: #ff5a3c;
+}
+@keyframes rise {
+  0% {
+    transform: translate(-50%, -50%) scale(1.7);
+    opacity: 0;
+  }
+  15% {
+    transform: translate(-50%, -80%) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -220%) scale(0.85);
+    opacity: 0;
+  }
+}
+
+.bump {
+  animation: bump 0.18s ease-out;
+}
+@keyframes bump {
+  from {
+    transform: scale(1.45);
+  }
+}
+.move-in {
+  animation: move-in 1.3s ease-out forwards;
+}
+@keyframes move-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-24px) scale(1.15);
+  }
+  9%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.banner-t {
+  font-size: 3rem;
+  text-shadow: 0 4px 24px rgb(0 0 0 / 0.9);
+}
+.banner[data-kind="flash"] .banner-t {
+  font-size: 2.6rem;
+  color: var(--color-leaf);
+}
+.banner-in {
+  animation: banner 1.7s ease-out forwards;
+}
+@keyframes banner {
+  0% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+  10%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+.fade-in {
+  animation: fade 0.8s ease-out;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- rage and powers ---------- */
+.ember {
+  background: linear-gradient(90deg, #6b1f05, #ff6a1e 65%, #ffd08a);
+}
+.ember[data-full="1"] {
+  animation: shimmer 0.45s linear infinite alternate;
+}
+.chip-cam {
+  min-height: 34px;
+  padding: 0 0.6rem;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: rgb(13 9 12 / 0.78);
+  box-shadow: inset 0 0 0 1px rgb(243 234 217 / 0.3);
+  -webkit-clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  color: rgb(243 234 217 / 0.95);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
+}
+@media (hover: hover) {
+  .chip-cam:hover {
+    background: rgb(243 234 217 / 0.24);
+  }
+}
+.chip-power {
+  color: #ffd9a1;
+  border: 1px solid rgb(255 138 60 / 0.4);
+}
+.chip-power[data-ready="1"] {
+  background: radial-gradient(circle at 50% 40%, #ff8a3c, #8f2a05);
+  color: #2a0d02;
+  animation: ready 0.75s ease-in-out infinite alternate;
+}
+.wheel-slot {
+  position: absolute;
+  width: 31%;
+  height: 31%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  border-radius: 50%;
+  background: rgb(13 9 12 / 0.78);
+  border: 2px solid rgb(243 234 217 / 0.4);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: rgb(243 234 217 / 0.85);
+  transition: transform 0.18s, box-shadow 0.18s;
+}
+.wheel-slot:not(:disabled):focus-visible {
+  transform: translate(-50%, -50%) scale(1.09);
+  box-shadow: 0 0 34px 6px rgb(255 110 30 / 0.55);
+  color: #2b0e02;
+}
+@media (hover: hover) {
+  .wheel-slot:not(:disabled):hover {
+    transform: translate(-50%, -50%) scale(1.09);
+    box-shadow: 0 0 34px 6px rgb(255 110 30 / 0.55);
+    color: #2b0e02;
+  }
+}
+.wheel-slot:disabled {
+  opacity: 0.6;
+}
+.wheel-slot[data-ready="1"],
+.wheel-slot.lit {
+  border-color: #ffd08a;
+  box-shadow: 0 0 28px 4px rgb(255 110 30 / 0.65);
+  color: #2b0e02;
+  animation: ready 0.75s ease-in-out infinite alternate;
+}
+.wheel-ember {
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  background: conic-gradient(#ffd08a var(--fill, 0%), rgb(255 255 255 / 0.08) 0);
+  -webkit-mask: radial-gradient(circle, transparent 62%, #000 63%);
+  mask: radial-gradient(circle, transparent 62%, #000 63%);
+  pointer-events: none;
+}
+.hud[data-rage] .pad {
+  border-color: #ff8a3c;
+  color: #ffd9a1;
+}
+.hud[data-rage] .pad-strike { box-shadow: 0 0 26px 2px rgb(255 110 30 / .45); }
+.dmg.guard {
+  font-size: 1.15rem;
+  color: #9fd0ff;
+}
